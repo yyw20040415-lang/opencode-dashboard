@@ -1,0 +1,8 @@
+{
+  "name": "opencode-go-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local web dashboard for OpenCode Go quota and request activity",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=22" }
+}
