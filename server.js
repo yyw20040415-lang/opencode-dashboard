@@ -89,6 +89,25 @@ async function addAccount(input){
   });
 }
 
+async function renameAccount(input) {
+  const index = Number(input && input.index);
+  if (!Number.isInteger(index) || index < 0) throw new Error('无效的账户序号');
+  const raw = input.label == null ? '' : input.label;
+  if (typeof raw !== 'string') throw new Error('名称必须是文本');
+  const label = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
+  return await withLock(() => {
+    const data = readAccountsStrict();
+    if (index >= data.accounts.length) throw new Error('账户不存在，可能已被其他程序修改，请刷新后重试');
+    const account = data.accounts[index];
+    if (!account || typeof account.apiKey !== 'string') throw new Error('账户数据异常，已停止写入');
+    if (input.keyHint && maskKey(account.apiKey) !== String(input.keyHint)) throw new Error('账户顺序已变化，请刷新后重试');
+    if (label) account.label = label; else delete account.label;
+    data.version = 1;
+    atomicWrite(ACCOUNTS_FILE, JSON.stringify(data, null, 2) + '\n');
+    return { index, label: accountLabel(account, index), role: account.role || 'primary', enabled: account.enabled !== false, keyHint: maskKey(account.apiKey) };
+  });
+}
+
 // ---- usage ----
 function parseUsage(obj){
   if (!obj || typeof obj !== 'object' || typeof obj.usage !== 'object' || !obj.usage) return null;
@@ -196,6 +215,13 @@ const server = http.createServer(async (req, res) => {
         let body;
         try { body = JSON.parse((await readBody(req)) || '{}'); } catch (e) { return sendJson(res, 400, { error: '无效的请求体' }); }
         try { const acct = await addAccount(body); return sendJson(res, 200, { ok: true, account: acct }); }
+        catch (e) { return sendJson(res, 400, { error: String(e.message || e) }); }
+      }
+      if (req.method === 'PATCH') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'forbidden' });
+        let body;
+        try { body = JSON.parse((await readBody(req)) || '{}'); } catch (e) { return sendJson(res, 400, { error: '无效的请求体' }); }
+        try { const acct = await renameAccount(body); return sendJson(res, 200, { ok: true, account: acct }); }
         catch (e) { return sendJson(res, 400, { error: String(e.message || e) }); }
       }
       const a = loadAccounts();
