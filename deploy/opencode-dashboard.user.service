@@ -15,6 +15,9 @@ Environment=PORT=__PORT__
 Environment=HOST=127.0.0.1
 # 通过 nginx 用域名访问时必填，否则「添加 Key / 保存设置」会 403
 Environment=DASHBOARD_ALLOWED_ORIGINS=__ORIGINS__
+# 登录配置（账号 / 密码哈希 / 会话密钥）由 deploy.sh 写入 0600 的独立文件，
+# 避免出现在 644 的 unit 里被 systemctl show 打印；文件不存在时忽略。
+EnvironmentFile=-%h/.config/opencode/dashboard.env
 # new-api 用自签或内网 CA 时，取消下一行注释并指向 PEM
 #Environment=NEWAPI_CA_FILE=%h/.config/opencode/newapi-ca.pem
 

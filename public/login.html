@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex,nofollow" />
+<title>登录 · OpenCode 用量控制台</title>
+<style>
+  :root{
+    --canvas:#f4f5f7; --surface:#fff; --line:#e5e7eb; --ink:#16181d;
+    --ink-2:#40464f; --muted:#6f7580; --bad:#c43c3c; --bad-bg:#fdeeee;
+    --ui:"Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--canvas); color:var(--ink); font-family:var(--ui);
+    display:flex; align-items:center; justify-content:center; padding:24px;
+    -webkit-font-smoothing:antialiased;
+  }
+  .card{
+    width:100%; max-width:380px; background:var(--surface); border:1px solid var(--line);
+    border-radius:14px; padding:30px 28px 26px;
+    box-shadow:0 1px 2px rgba(16,24,40,.04), 0 12px 32px rgba(16,24,40,.06);
+  }
+  .brand{display:flex; align-items:center; gap:11px; margin-bottom:22px}
+  .logo{
+    width:36px; height:36px; border-radius:9px; background:var(--ink); color:#fff;
+    display:flex; align-items:center; justify-content:center;
+    font-size:12px; font-weight:700; letter-spacing:.5px;
+  }
+  .brand h1{margin:0; font-size:15px; font-weight:600; letter-spacing:.1px}
+  .brand p{margin:2px 0 0; font-size:12px; color:var(--muted)}
+  label{display:block; margin-bottom:14px}
+  label span{display:block; font-size:12px; color:var(--ink-2); margin-bottom:6px}
+  input{
+    width:100%; height:40px; padding:0 12px; font-size:14px; color:var(--ink);
+    background:#fff; border:1px solid var(--line); border-radius:9px; outline:none;
+    font-family:inherit; transition:border-color .12s ease, box-shadow .12s ease;
+  }
+  input:focus{border-color:#9aa0aa; box-shadow:0 0 0 3px rgba(22,24,29,.06)}
+  button{
+    width:100%; height:40px; margin-top:6px; border:0; border-radius:9px;
+    background:var(--ink); color:#fff; font-size:14px; font-weight:600; cursor:pointer;
+    font-family:inherit; transition:opacity .12s ease;
+  }
+  button:hover{opacity:.9}
+  button:disabled{opacity:.55; cursor:default}
+  .msg{
+    margin-top:14px; padding:9px 11px; border-radius:8px; font-size:12.5px; line-height:1.45;
+    background:var(--bad-bg); color:var(--bad); display:none;
+  }
+  .msg.show{display:block}
+  .foot{margin-top:18px; font-size:11.5px; color:var(--muted); text-align:center}
+</style>
+</head>
+<body>
+<form class="card" id="form" autocomplete="on" novalidate>
+  <div class="brand">
+    <div class="logo">GO</div>
+    <div>
+      <h1>OpenCode 用量控制台</h1>
+      <p>多 Key 远程额度与健康状态监控</p>
+    </div>
+  </div>
+
+  <label>
+    <span>账号</span>
+    <input id="username" name="username" type="text" autocomplete="username" spellcheck="false" required />
+  </label>
+  <label>
+    <span>密码</span>
+    <input id="password" name="password" type="password" autocomplete="current-password" required />
+  </label>
+
+  <button id="submit" type="submit">登录</button>
+  <div class="msg" id="msg"></div>
+  <div class="foot">会话过期后需要重新登录</div>
+</form>
+
+<script>
+(function(){
+  'use strict';
+  var form = document.getElementById('form');
+  var userInput = document.getElementById('username');
+  var passInput = document.getElementById('password');
+  var button = document.getElementById('submit');
+  var msg = document.getElementById('msg');
+  var busy = false;
+
+  function show(text){
+    msg.textContent = text || '';
+    if (text) msg.classList.add('show'); else msg.classList.remove('show');
+  }
+
+  function target(){
+    try {
+      var next = new URLSearchParams(location.search).get('next') || '';
+      // 只接受站内绝对路径，挡掉 //evil.com 和反斜杠变体
+      if (next.charAt(0) !== '/' || next.charAt(1) === '/' || next.indexOf('\\') !== -1) return '/';
+      return next;
+    } catch (e) { return '/'; }
+  }
+
+  form.addEventListener('submit', function(ev){
+    ev.preventDefault();
+    if (busy) return;
+    var username = userInput.value.trim();
+    var password = passInput.value;
+    if (!username || !password) { show('请输入账号和密码'); return; }
+
+    busy = true;
+    button.disabled = true;
+    button.textContent = '登录中…';
+    show('');
+
+    fetch('/api/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: username, password: password })
+    }).then(function(res){
+      return res.json().catch(function(){ return {}; }).then(function(data){
+        if (res.ok && data && data.ok) {
+          location.replace(target());
+          return;
+        }
+        if (res.status === 429) { show(data.error || '尝试过于频繁，请稍后再试'); return; }
+        if (res.status === 403) { show('请求来源不被允许（同源校验失败）'); return; }
+        show(data.error || '用户名或密码错误');
+      });
+    }).catch(function(){
+      show('网络错误，请检查连接后重试');
+    }).finally(function(){
+      busy = false;
+      button.disabled = false;
+      button.textContent = '登录';
+      passInput.value = '';
+      passInput.focus();
+    });
+  });
+
+  userInput.focus();
+})();
+</script>
+</body>
+</html>

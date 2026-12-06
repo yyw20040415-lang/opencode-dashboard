@@ -8,6 +8,7 @@ on:
     paths:
       - "server.js"
       - "newapi-guard.js"
+      - "auth.js"
       - "package.json"
       - "public/**"
       - "README.md"
@@ -39,21 +40,40 @@ jobs:
       - name: 语法检查并打包
         env:
           ORIGINS: ${{ vars.DASHBOARD_ALLOWED_ORIGINS }}
+          DASH_USER: ${{ vars.DASHBOARD_USER }}
+          DASH_HASH: ${{ secrets.DASHBOARD_PASSWORD_HASH }}
+          DASH_HOURS: ${{ vars.DASHBOARD_SESSION_HOURS }}
+          DASH_SECRET: ${{ secrets.DASHBOARD_SESSION_SECRET }}
         run: |
           set -euo pipefail
           if [ ! -f newapi-guard.js ]; then
             echo "::error::newapi-guard.js 不在仓库里，server.js 依赖它；先 git add newapi-guard.js 并提交"
             exit 1
           fi
+          if [ ! -f auth.js ]; then
+            echo "::error::auth.js 不在仓库里，server.js 依赖它；先 git add auth.js 并提交"
+            exit 1
+          fi
           node --check server.js
           node --check newapi-guard.js
+          node --check auth.js
 
-          # 域名白名单不是机密，用仓库变量配置（Settings → Variables）
-          printf 'DASHBOARD_ALLOWED_ORIGINS=%s\n' "$ORIGINS" > deploy.env
-          cat deploy.env
+          # 域名白名单不是机密；登录相关走 deploy.env 传到服务器后落到 0600 的配置文件。
+          # 注意：不要 cat 这个文件，Secret 已经由 Actions 打码，但没必要主动打印。
+          {
+            printf 'DASHBOARD_ALLOWED_ORIGINS=%s\n' "$ORIGINS"
+            printf 'DASHBOARD_USER=%s\n' "$DASH_USER"
+            printf 'DASHBOARD_PASSWORD_HASH=%s\n' "$DASH_HASH"
+            printf 'DASHBOARD_SESSION_HOURS=%s\n' "$DASH_HOURS"
+            printf 'DASHBOARD_SESSION_SECRET=%s\n' "$DASH_SECRET"
+          } > deploy.env
+
+          if [ -n "$DASH_USER" ] && [ -z "$DASH_HASH" ]; then
+            echo "::warning::配置了 DASHBOARD_USER 但没有 DASHBOARD_PASSWORD_HASH，登录不会启用"
+          fi
 
           tar -czf release.tar.gz \
-            server.js newapi-guard.js package.json public README.md deploy deploy.env
+            server.js newapi-guard.js auth.js package.json public README.md deploy deploy.env
           echo "包内容："
           tar -tzf release.tar.gz
 

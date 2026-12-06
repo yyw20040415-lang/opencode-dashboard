@@ -93,8 +93,9 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 ## 文件
 
 - `server.js` — 零依赖 Node 服务（读 Key、远程查额度与健康状态、提供添加 Key / 重命名 / 渠道联动接口）
+- `auth.js` — 登录支持（scrypt 密码哈希、HMAC 会话、登录节流；`node auth.js hash/secret` 生成配置值）
 - `newapi-guard.js` — 渠道联动模块（new-api 客户端、绑定、巡检状态机、持久化）
-- `public/` — 前端（`index.html` / `styles.css` / `app.js`）
+- `public/` — 前端（`index.html` / `login.html` / `styles.css` / `app.js`）
 - `start-dashboard.cmd` / `start-dashboard-background.cmd` / `stop-dashboard.cmd` — 启停
 - `*.ps1` — 启停脚本实现
 
@@ -108,6 +109,10 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 ## 接口
 
 - `GET  /api/health` 运行状态与路径
+- `GET  /healthz` 存活探测（启用登录时也公开，只返回 `{ok:true}`）
+- `POST /api/login` 登录 `{ username, password }`，成功写入会话 Cookie
+- `POST /api/logout` 退出登录，清除会话 Cookie
+- `GET  /api/session` 当前会话 `{ ok, user, exp }`（未登录为 401）
 - `GET  /api/usage` 或 `GET /api/monitor` 各 Key 的远程额度、健康状态、延迟与聚合
 - `GET  /api/monitor/stream` 同一份数据的 SSE 流：优先返回共享巡检快照；缓存过期时才逐条查询并推送账户结果，最后发聚合
 - `GET  /api/monitor/account?index=N` 实时查询一个账户的额度与健康状态，并更新共享快照（卡片右上角刷新）
@@ -130,6 +135,34 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 - API Key 只在本机由本服务直接发往 `opencode.ai` 查询额度，只落盘到本机账户文件（权限 0600），前端仅显示后 4 位。
 - 面板不读取 OpenCode 本机数据库；每次刷新都由本机服务直接向 OpenCode 远程额度接口查询各 Key。
 - 渠道联动使用管理员 PAT 调用 new-api 的渠道读取 / 状态接口，只保存本机、只显示掩码；new-api 地址非 localhost 时必须 HTTPS。
+
+## 登录保护（部署到公网时启用）
+
+面板内置登录页（`public/login.html`），不依赖 nginx Basic Auth。配置了两个环境变量即自动启用：
+
+| 变量 | 必填 | 说明 |
+|---|---|---|
+| `DASHBOARD_USER` | 是 | 登录账号 |
+| `DASHBOARD_PASSWORD_HASH` | 是 | 密码的 scrypt 哈希，**不要填明文** |
+| `DASHBOARD_SESSION_HOURS` | 否 | 会话有效期（小时），默认 12，范围 1 分钟–168 小时 |
+| `DASHBOARD_SESSION_SECRET` | 否 | 会话签名密钥；不填则由账号 + 哈希派生 |
+
+生成配置值：
+
+```bash
+node auth.js hash '你的密码'    # -> DASHBOARD_PASSWORD_HASH
+node auth.js secret            # -> DASHBOARD_SESSION_SECRET（openssl rand -hex 32 亦可）
+```
+
+行为：
+
+- 未登录访问页面 → `302 /login?next=<原路径>`；访问 `/api/*` → `401 {"error":"unauthorized"}`；`/healthz` 公开，只回 `{"ok":true}`。
+- 会话是 HMAC-SHA256 签名的 Cookie（`HttpOnly` + `SameSite=Strict`，HTTPS 下加 `Secure`），无服务端存储；重启不掉线。
+- 登录失败按 IP 计数：10 分钟内连续 5 次即锁定 10 分钟，返回 `429` + `Retry-After`；用户名错误与密码错误提示一致，避免枚举。
+- 「退出」按钮调用 `POST /api/logout` 清 Cookie。改密码或更换 `DASHBOARD_SESSION_SECRET` 会让所有会话立即失效。
+- **未配置账号且 `HOST` 不是回环地址时，服务拒绝启动**，防止面板裸奔；本机 `127.0.0.1` 下仍可直接使用。
+- 部署时建议在 nginx 侧删掉 `auth_basic` 两行，保留 TLS / HSTS 和 `limit_req`；`auth_basic` 会盖过应用内登录页。
+
 ## 常见问题
 
 ### 域名解析失败

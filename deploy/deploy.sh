@@ -13,6 +13,10 @@
 #
 # 可选配置（优先级：环境变量 > 发布包里的 deploy.env > 已存在的 unit）：
 #   DASHBOARD_ALLOWED_ORIGINS  允许写操作的域名，逗号分隔（用 nginx 域名访问时必填）
+#   DASHBOARD_USER             登录账号（配置后启用面板内置登录）
+#   DASHBOARD_PASSWORD_HASH    密码的 scrypt 哈希（node auth.js hash '密码'）
+#   DASHBOARD_SESSION_HOURS    会话有效期（小时），默认 12
+#   DASHBOARD_SESSION_SECRET   会话签名密钥（node auth.js secret）
 #   PORT                       监听端口，默认 8790（仅 127.0.0.1）
 #   APP_DIR                    安装目录，默认 ~/opencode-dashboard
 set -euo pipefail
@@ -23,8 +27,10 @@ SERVICE="opencode-dashboard"
 UNIT_DIR="$HOME/.config/systemd/user"
 UNIT_PATH="$UNIT_DIR/$SERVICE.service"
 CONF_DIR="$HOME/.config/opencode"
-PAYLOAD=(server.js newapi-guard.js package.json README.md public)
-REQUIRED=(server.js newapi-guard.js package.json public/index.html public/app.js public/styles.css deploy/opencode-dashboard.user.service)
+DASHBOARD_ENV="$CONF_DIR/dashboard.env"
+PAYLOAD=(server.js newapi-guard.js auth.js package.json README.md public)
+REQUIRED=(server.js newapi-guard.js auth.js package.json public/index.html public/app.js public/login.html public/styles.css deploy/opencode-dashboard.user.service)
+AUTH_VARS=(DASHBOARD_USER DASHBOARD_PASSWORD_HASH DASHBOARD_SESSION_HOURS DASHBOARD_SESSION_SECRET)
 
 log()  { printf '\033[1;32m[deploy]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[deploy]\033[0m %s\n' "$*"; }
@@ -65,6 +71,15 @@ read_env_file() {
   if [ -z "${PORT:-}" ]; then
     PORT="$(sed -n 's/^PORT=//p' "$SRC/deploy.env" | head -1)"
   fi
+  # 登录相关：允许用环境变量覆盖，否则取发布包里的值
+  local key value
+  for key in "${AUTH_VARS[@]}"; do
+    eval "value=\${$key:-}"
+    if [ -z "$value" ]; then
+      value="$(sed -n "s/^$key=//p" "$SRC/deploy.env" | head -1)"
+      [ -n "$value" ] && export "$key=$value"
+    fi
+  done
   return 0
 }
 read_unit_value() {
@@ -95,6 +110,11 @@ echo "  运行用户 : $(id -un) ($(id -u))"
 echo "  安装目录 : $APP_DIR"
 echo "  监听端口 : 127.0.0.1:$PORT"
 echo "  域名白名单: ${DASHBOARD_ALLOWED_ORIGINS:-（空，仅本机可写）}"
+if [ -n "${DASHBOARD_USER:-}" ] && [ -n "${DASHBOARD_PASSWORD_HASH:-}" ]; then
+  echo "  登录     : 已启用，用户 ${DASHBOARD_USER}，会话 ${DASHBOARD_SESSION_HOURS:-12} 小时"
+else
+  echo "  登录     : 未配置（仅本机可用）"
+fi
 echo "  Node     : $(node -v)"
 echo
 
@@ -135,6 +155,21 @@ log "准备配置目录 $CONF_DIR"
 install -d -m 700 "$CONF_DIR"
 find "$CONF_DIR" -maxdepth 1 -type f -exec chmod 600 {} + 2>/dev/null || true
 
+# 登录配置写进 0600 的环境文件，不进 644 的 unit（unit 会被 systemctl show 打印出来）
+if [ -n "${DASHBOARD_USER:-}${DASHBOARD_PASSWORD_HASH:-}${DASHBOARD_SESSION_HOURS:-}${DASHBOARD_SESSION_SECRET:-}" ]; then
+  log "写入登录配置 $DASHBOARD_ENV"
+  : > "$DASHBOARD_ENV"
+  for key in "${AUTH_VARS[@]}"; do
+    eval "value=\${$key:-}"
+    # 去掉粘贴时可能带上的 CR/LF，否则 systemd 解析会错位
+    value="$(printf '%s' "$value" | tr -d '\r\n')"
+    [ -n "$value" ] && printf '%s=%s\n' "$key" "$value" >> "$DASHBOARD_ENV"
+  done
+  chmod 600 "$DASHBOARD_ENV"
+else
+  warn "没有登录配置：面板不会对外提供登录，只建议在 127.0.0.1 使用"
+fi
+
 # ---------- systemd 用户单元 ----------
 # sed 的替换文本里 | 和 & 有特殊含义，直接拒绝，避免写坏 unit
 case "$DASHBOARD_ALLOWED_ORIGINS$PORT$NODE_BIN$APP_DIR" in
@@ -159,10 +194,11 @@ if ! systemctl --user restart "$SERVICE"; then
 fi
 
 # ---------- 健康检查 ----------
-log "健康检查 http://127.0.0.1:$PORT/api/health"
+# 用 /healthz：启用登录后 /api/health 会返回 401，curl -f 会误判为失败
+log "健康检查 http://127.0.0.1:$PORT/healthz"
 healthy=0
 for _ in $(seq 1 30); do
-  if curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then healthy=1; break; fi
+  if curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then healthy=1; break; fi
   sleep 1
 done
 if [ "$healthy" -ne 1 ]; then
@@ -172,7 +208,7 @@ if [ "$healthy" -ne 1 ]; then
 fi
 
 log "部署成功"
-curl -sS "http://127.0.0.1:$PORT/api/health" | sed 's/^/  /'
+curl -sS "http://127.0.0.1:$PORT/healthz" | sed 's/^/  /'
 echo
 
 # ---------- 首次安装后的提示 ----------

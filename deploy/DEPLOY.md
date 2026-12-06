@@ -100,6 +100,13 @@ DASHBOARD_ALLOWED_ORIGINS=dash.comum.top bash deploy/deploy.sh --local .
 | `APP_DIR` | `~/opencode-dashboard` | 安装目录 |
 | `PORT` | `8790` | 监听端口（仍只绑 127.0.0.1） |
 | `DASHBOARD_ALLOWED_ORIGINS` | 空 | 用域名访问时填域名，只写主机名，多个逗号分隔 |
+| `DASHBOARD_USER` | 空 | 登录账号；与密码哈希同时存在时启用内置登录 |
+| `DASHBOARD_PASSWORD_HASH` | 空 | `node auth.js hash '密码'` 的输出，**不要填明文** |
+| `DASHBOARD_SESSION_HOURS` | `12` | 会话有效期（小时），范围 1 分钟–168 小时 |
+| `DASHBOARD_SESSION_SECRET` | 空 | `node auth.js secret` 的输出；留空则由账号 + 哈希派生 |
+
+登录相关的四个值会写进 `~/.config/opencode/dashboard.env`（权限 600），由 systemd 的
+`EnvironmentFile=` 读取，不会出现在 644 的 unit 文件里。
 
 重装时如果没给这些变量，脚本会沿用 unit 里已有的值，不会把域名配置或端口清掉。
 

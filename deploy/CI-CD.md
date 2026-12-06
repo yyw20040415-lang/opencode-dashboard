@@ -113,7 +113,20 @@ sudo loginctl enable-linger "$(id -un)"
 
 | Variable | 值 |
 |---|---|
-| `DASHBOARD_ALLOWED_ORIGINS` | `dash.comum.top`（你的面板域名，不带协议和端口） |
+| `DASHBOARD_ALLOWED_ORIGINS` | `dash.comum.cn`（你的面板域名，不带协议和端口） |
+| `DASHBOARD_USER` | 登录账号，如 `comum-admin` |
+| `DASHBOARD_SESSION_HOURS` | `12` |
+
+**Secrets**（登录相关，必须放 Secrets）：
+
+| Secret | 值 |
+|---|---|
+| `DASHBOARD_PASSWORD_HASH` | `node auth.js hash '密码'` 的输出 |
+| `DASHBOARD_SESSION_SECRET` | `node auth.js secret` 的输出 |
+
+四个值由 workflow 写进 `deploy.env` 随包上传，`deploy.sh` 再落到服务器
+`~/.config/opencode/dashboard.env`（600）。workflow 不再 `cat` 这个文件。
+只配了 `DASHBOARD_USER` 没配哈希时，登录不会启用，Actions 日志里会出现一条 warning。
 
 域名不是机密，用 Variable 就行，日志里也能看见，方便排查。
 留空也能部署，但那样只有 `127.0.0.1` 能执行写操作 —— 用域名打开时「添加 Key」「保存设置」会 403。

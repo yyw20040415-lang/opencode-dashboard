@@ -4,10 +4,21 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { createGuard, fingerprintOf } = require('./newapi-guard');
+const auth = require('./auth');
 
 const PORT = Number(process.env.PORT || 8790);
 const HOST = process.env.HOST || '127.0.0.1';
 const HOME = process.env.HOME || os.homedir();
+
+// ---- 登录（配置了账号 + 密码哈希后启用）----
+const AUTH_USER = String(process.env.DASHBOARD_USER || '').trim();
+const AUTH_HASH = String(process.env.DASHBOARD_PASSWORD_HASH || '').trim();
+const AUTH_ENABLED = Boolean(AUTH_USER && AUTH_HASH);
+const SESSION_HOURS = auth.clampHours(process.env.DASHBOARD_SESSION_HOURS);
+const SESSION_TTL_MS = Math.round(SESSION_HOURS * 3600 * 1000);
+const SESSION_SECRET = String(process.env.DASHBOARD_SESSION_SECRET || '').trim()
+  || (AUTH_ENABLED ? auth.deriveSecret(AUTH_USER, AUTH_HASH) : '');
+const loginThrottle = new auth.Throttle({ maxFailures: 5, windowMs: 10 * 60 * 1000, lockMs: 10 * 60 * 1000 });
 
 function firstExisting(candidates) {
   for (const p of candidates) { try { if (p && fs.existsSync(p)) return p; } catch (e) {} }
@@ -461,10 +472,117 @@ function sameOrigin(req){
   } catch (e) { return false; }
 }
 
+// ---- 登录相关 ----
+function isSecureRequest(req){
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (proto === 'http') return false;
+  return Boolean(req.socket && req.socket.encrypted);
+}
+
+// 只在请求来自本机反代时才信任 X-Real-IP / X-Forwarded-For，避免外部伪造 IP 绕过登录节流。
+function clientIp(req){
+  const remote = String((req.socket && req.socket.remoteAddress) || '');
+  const loopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+  if (!loopback) return remote;
+  const real = String(req.headers['x-real-ip'] || '').trim();
+  if (real) return real;
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return forwarded || remote;
+}
+
+function redirectTo(res, location){
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.end();
+}
+
+function serveStatic(res, requestPath){
+  let file = requestPath === '/' ? '/index.html' : requestPath;
+  file = path.normalize(file).replace(/^(\.\.[/\\])+/, '');
+  const root = path.join(__dirname, 'public');
+  const full = path.join(root, file);
+  if (!full.startsWith(root)) { res.writeHead(403); return res.end('forbidden'); }
+  fs.readFile(full, (err, data) => {
+    if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(full).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.end(data);
+  });
+}
+
+async function handleLogin(req, res){
+  if (!sameOrigin(req)) return sendJson(res, 403, { error: 'forbidden' });
+  const ip = clientIp(req);
+  const wait = loginThrottle.retryAfter(ip);
+  if (wait) {
+    res.setHeader('Retry-After', String(wait));
+    return sendJson(res, 429, { error: '尝试过于频繁，请 ' + wait + ' 秒后再试' });
+  }
+  let body;
+  try { body = JSON.parse((await readBody(req, 4096)) || '{}'); }
+  catch (e) { return sendJson(res, 400, { error: '无效的请求体' }); }
+
+  const username = String(body.username || '');
+  const password = String(body.password || '');
+  // 无论用户名对不对都跑一遍 scrypt，避免通过响应时间枚举用户名。
+  const passwordOk = auth.verifyPassword(password, AUTH_HASH);
+  const userOk = username === AUTH_USER;
+  if (!userOk || !passwordOk) {
+    const locked = loginThrottle.fail(ip);
+    if (locked) {
+      res.setHeader('Retry-After', String(locked));
+      return sendJson(res, 429, { error: '尝试过于频繁，请 ' + locked + ' 秒后再试' });
+    }
+    return sendJson(res, 401, { error: '用户名或密码错误' });
+  }
+
+  loginThrottle.succeed(ip);
+  const session = auth.issueSession({ user: AUTH_USER, secret: SESSION_SECRET, ttlMs: SESSION_TTL_MS });
+  res.setHeader('Set-Cookie', auth.serializeCookie(auth.COOKIE_NAME, session.token, {
+    maxAge: Math.floor(SESSION_TTL_MS / 1000),
+    secure: isSecureRequest(req),
+    httpOnly: true,
+    sameSite: 'Strict',
+  }));
+  return sendJson(res, 200, { ok: true, user: AUTH_USER, exp: session.payload.exp });
+}
+
+function clearSessionCookie(req, res){
+  res.setHeader('Set-Cookie', auth.serializeCookie(auth.COOKIE_NAME, '', {
+    maxAge: 0,
+    secure: isSecureRequest(req),
+    httpOnly: true,
+    sameSite: 'Strict',
+  }));
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
+
+    // 存活探测：不泄露任何配置，只在启用登录时也保持公开
+    if (p === '/healthz') return sendJson(res, 200, { ok: true });
+
+    if (AUTH_ENABLED) {
+      const session = auth.readSession(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME], SESSION_SECRET);
+      if (p === '/login' || p === '/login.html') {
+        if (session) return redirectTo(res, '/');
+        return serveStatic(res, '/login.html');
+      }
+      if (p === '/api/login' && req.method === 'POST') return await handleLogin(req, res);
+      if (!session) {
+        if (p.startsWith('/api/')) return sendJson(res, 401, { error: 'unauthorized', login: '/login' });
+        return redirectTo(res, '/login?next=' + encodeURIComponent(p + (url.search || '')));
+      }
+      if (p === '/api/logout' && req.method === 'POST') {
+        clearSessionCookie(req, res);
+        return sendJson(res, 200, { ok: true });
+      }
+      if (p === '/api/session') return sendJson(res, 200, { ok: true, user: session.sub, exp: session.exp });
+    } else if (p === '/login' || p === '/login.html') {
+      return redirectTo(res, '/');
+    }
+
     if (p === '/api/health') return sendJson(res, 200, { ok: true, home: HOME, accountsFile: ACCOUNTS_FILE, accountsExists: fs.existsSync(ACCOUNTS_FILE), source: USAGE_URL, node: process.version, uptime: process.uptime() });
     if (p === '/api/monitor/account') return await handleOneUsage(req, res, url);
     if (p === '/api/monitor/stream') return await handleUsageStream(req, res);
@@ -489,22 +607,32 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { source: a.source, exists: a.exists, error: a.error||null, accounts: a.accounts.map((x,i)=>({ index:i, label: accountLabel(x,i), role:x.role||'primary', enabled:x.enabled!==false, keyHint: maskKey(x.apiKey) })) });
     }
 
-    let file = p === '/' ? '/index.html' : p;
-    file = path.normalize(file).replace(/^(\.\.[/\\])+/, '');
-    const full = path.join(__dirname, 'public', file);
-    if (!full.startsWith(path.join(__dirname, 'public'))) { res.writeHead(403); return res.end('forbidden'); }
-    fs.readFile(full, (err, data) => {
-      if (err) { res.writeHead(404, {'Content-Type':'text/plain'}); return res.end('not found'); }
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(full).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-      res.end(data);
-    });
+    return serveStatic(res, p);
   } catch (e) { sendJson(res, 500, { error: String(e.message||e) }); }
 });
+
+if (!AUTH_ENABLED) {
+  const loopback = HOST === '127.0.0.1' || HOST === '::1' || HOST === 'localhost' || HOST === '[::1]';
+  if (!loopback) {
+    console.error('[auth] 拒绝启动：HOST=' + HOST + ' 绑定到非回环地址，但没有配置 DASHBOARD_USER / DASHBOARD_PASSWORD_HASH。');
+    console.error('[auth] 面板会完全公开，因此已阻止启动。请先生成哈希：node auth.js hash "密码"');
+    process.exit(1);
+  }
+  console.warn('[auth] 未配置登录（DASHBOARD_USER / DASHBOARD_PASSWORD_HASH），仅本机 127.0.0.1 可用。');
+}
 
 server.listen(PORT, HOST, () => {
   console.log('OpenCode dashboard running at http://' + HOST + ':' + PORT);
   console.log('  accounts file: ' + ACCOUNTS_FILE + (fs.existsSync(ACCOUNTS_FILE) ? '' : '  (missing - add accounts first)'));
   console.log('  remote usage : ' + USAGE_URL);
   console.log('  newapi guard : ' + guard.configFile);
+  if (AUTH_ENABLED) {
+    console.log('  login        : 已启用，用户 ' + AUTH_USER + '，会话 ' + SESSION_HOURS + ' 小时');
+    if (!String(process.env.DASHBOARD_SESSION_SECRET || '').trim()) {
+      console.warn('  login        : 未设置 DASHBOARD_SESSION_SECRET，已由密码哈希派生（建议显式设置）');
+    }
+  } else {
+    console.log('  login        : 未启用（仅本机访问）');
+  }
   guard.start();
 });

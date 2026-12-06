@@ -1,4 +1,17 @@
 'use strict';
+// 会话过期时任何 401 都回登录页（登录页本身不走这里）
+(function () {
+  const raw = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    return raw(input, init).then(function (res) {
+      if (res && res.status === 401 && location.pathname !== '/login') {
+        const next = location.pathname + location.search;
+        location.replace('/login?next=' + encodeURIComponent(next));
+      }
+      return res;
+    });
+  };
+})();
 const DEFAULT_REFRESH_SECONDS = 30;
 const REFRESH_STORAGE_KEY = 'opencode-dashboard-refresh-seconds';
 let refreshSeconds = DEFAULT_REFRESH_SECONDS;
@@ -1125,3 +1138,17 @@ $('#guardCheckNow').addEventListener('click', async () => {
 });
 loadGuardStatus();
 setInterval(loadGuardStatus, 30000);
+
+// 退出登录（仅在服务端启用了登录时显示）
+(function () {
+  const btn = $('#logoutBtn');
+  if (!btn) return;
+  fetch('/api/session', { cache: 'no-store' })
+    .then(function (res) { if (res.ok) btn.hidden = false; })
+    .catch(function () {});
+  btn.addEventListener('click', async function () {
+    btn.disabled = true;
+    try { await fetch('/api/logout', { method: 'POST' }); } catch (e) {}
+    location.replace('/login');
+  });
+})();
