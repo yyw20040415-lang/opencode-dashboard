@@ -1,12 +1,21 @@
 'use strict';
-// 会话过期时任何 401 都回登录页（登录页本身不走这里）
+// 控制台会话过期时回登录页（登录页本身不走这里）
+// 注意：new-api 的 PAT 失效也会让 /api/guard/* 返回 401，不能把它当成控制台会话过期，
+// 否则打开设置时会跳 /login；登录未启用时 /login 又会 302 回首页，表现为“一点设置就刷新”。
 (function () {
   const raw = window.fetch.bind(window);
   window.fetch = function (input, init) {
     return raw(input, init).then(function (res) {
       if (res && res.status === 401 && location.pathname !== '/login') {
-        const next = location.pathname + location.search;
-        location.replace('/login?next=' + encodeURIComponent(next));
+        let clone = null;
+        try { clone = res.clone(); } catch (e) { return res; }
+        return clone.json().then(function (body) {
+          if (body && (body.login || body.error === 'unauthorized')) {
+            const next = location.pathname + location.search;
+            location.replace('/login?next=' + encodeURIComponent(next));
+          }
+          return res;
+        }).catch(function () { return res; });
       }
       return res;
     });
@@ -25,6 +34,7 @@ let guardChannels = [];
 let guardOpen = false;
 let guardPatClearPending = false;
 let guardBusy = false;
+let deleteBusy = false;
 let editingIndex = -1;
 let pendingCardRows = new Map();
 let cardSignature = '';
@@ -648,11 +658,50 @@ async function loadExisting(){
     for (const a of accts){
       const row = el('div', 'ex-item');
       const role = a.role === 'overage_fallback' ? '<span class="role-tag overage">超额兜底</span>' : '<span class="role-tag">主账户</span>';
-      row.innerHTML = '<span class="idx">' + pad2(a.index + 1) + '</span><span class="nm" title="' + esc(a.label) + '">' + esc(a.label) + '</span>' + (a.enabled ? '' : '<span class="role-tag">停用</span>') + role + '<span class="kh">' + esc(a.keyHint) + '</span>';
+      row.innerHTML = '<span class="idx">' + pad2(a.index + 1) + '</span><span class="nm" title="' + esc(a.label) + '">' + esc(a.label) + '</span>' + (a.enabled ? '' : '<span class="role-tag">停用</span>') + role + '<span class="kh">' + esc(a.keyHint) + '</span>'
+        + '<button class="btn ex-del" type="button" title="从账户池删除该 Key">删除</button>';
+      row.querySelector('.ex-del').addEventListener('click', (e) => deleteAccount(a, e.currentTarget));
       list.appendChild(row);
     }
   } catch (e) {
     list.innerHTML = '<div class="ex-empty">读取 Key 列表失败：' + esc(e.message) + '</div>';
+  }
+}
+
+async function deleteAccount(acct, btn){
+  if (deleteBusy) return;
+  const label = acct.label || ('Account ' + (acct.index + 1));
+  const message = '确定删除「' + label + '」（' + (acct.keyHint || '') + '）？\n\n'
+    + '该 Key 会从账户文件移除；如已绑定 new-api 渠道，绑定也会一并解除（渠道当前状态不变）。'
+    + '\n\n此操作不可撤销。';
+  if (!window.confirm(message)) return;
+  deleteBusy = true;
+  document.querySelectorAll('#existingList .ex-del').forEach((b) => { b.disabled = true; });
+  if (btn) btn.textContent = '删除中…';
+  try {
+    const res = await fetch('/api/accounts', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index: acct.index, keyHint: acct.keyHint })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    let msg = '已删除「' + ((data.account && data.account.label) || label) + '」';
+    if (data.binding) msg += '，已解绑渠道 #' + data.binding.channelId;
+    if (data.account && Number.isInteger(data.account.remaining)) msg += '，账户池剩余 ' + data.account.remaining + ' 个 Key';
+    if (data.bindingError) toast(msg + '；解绑失败：' + data.bindingError, true);
+    else toast(msg);
+    showRestartBanner('已删除 Key。若 OpenCode 正在运行，请重启它以同步账户池。');
+    await loadExisting();
+    await loadGuardStatus();
+    if (guardOpen) renderGuardBindings();
+    refreshAll();
+  } catch (err) {
+    toast('删除失败：' + err.message, true);
+  } finally {
+    deleteBusy = false;
+    document.querySelectorAll('#existingList .ex-del').forEach((b) => { b.disabled = false; });
+    if (btn && btn.isConnected) btn.textContent = '删除';
   }
 }
 function openModal(){
@@ -685,10 +734,10 @@ async function saveAccount(){
   } catch (e) { setMsg('保存失败：' + e.message, 'err'); }
   finally { btn.disabled = false; btn.textContent = old; }
 }
-function showRestartBanner(){
+function showRestartBanner(text){
   const b = $('#restartBanner');
   b.hidden = false;
-  $('#restartText').textContent = '已添加 Key。面板已开始远程检查；若需让 OpenCode 使用该 Key 轮换，请重启 OpenCode。';
+  $('#restartText').textContent = text || '已添加 Key。面板已开始远程检查；若需让 OpenCode 使用该 Key 轮换，请重启 OpenCode。';
 }
 $('#bannerClose').addEventListener('click', () => { $('#restartBanner').hidden = true; });
 $('#addBtn').addEventListener('click', openModal);
@@ -798,6 +847,7 @@ function renderGuardMeta(){
   }
   const last = $('#guardLastCheck');
   if (last) last.textContent = s.lastCheckAt ? ('检查于 ' + new Date(s.lastCheckAt).toLocaleTimeString('zh-CN')) : '';
+  syncGuardBulkActions();
   if (s.stateMismatch) guardMsg('#guardTestMsg', '状态与服务地址不匹配，请重新保存配置并绑定渠道。', 'bad');
   renderGuardLog(s.actions || []);
 }
@@ -853,11 +903,20 @@ async function openGuard(){
 }
 function closeGuard(){ $('#drawerMask').hidden = true; guardOpen = false; }
 
+function syncGuardBulkActions(){
+  const btn = $('#guardUnbindAll'); if (!btn) return;
+  const count = ((guardStatus && guardStatus.bindings) || []).length;
+  btn.disabled = count === 0;
+  btn.title = count ? ('解除全部 ' + count + ' 个账户的渠道绑定') : '当前没有渠道绑定';
+  btn.textContent = count ? '一键解绑 (' + count + ')' : '一键解绑';
+}
+
 function renderGuardBindings(){
   const wrap = $('#guardBindings'); if (!wrap) return;
   const s = guardStatus || {};
   const accounts = s.accounts || [];
   const bindings = s.bindings || [];
+  syncGuardBulkActions();
   const byFp = new Map(bindings.map((b) => [b.fingerprint, b]));
   const channelById = new Map(guardChannels.map((c) => [c.id, c]));
   if (!accounts.length){ wrap.innerHTML = '<div class="fhint">还没有账户。</div>'; return; }
@@ -952,6 +1011,36 @@ async function unbindGuardChannel(fingerprint){
     refreshAll();
   } catch (e) { toast('解绑失败：' + e.message, true); }
   finally { guardBusy = false; }
+}
+
+async function unbindAllGuardChannels(){
+  if (guardBusy) return;
+  const bindings = (guardStatus && guardStatus.bindings) || [];
+  if (!bindings.length){ toast('当前没有渠道绑定', true); return; }
+  const disabled = bindings.filter((b) => b.state && b.state.phase === 'disabled_by_guard').length;
+  const warn = '确定解除全部 ' + bindings.length + ' 个账户的渠道绑定？'
+    + (disabled ? '\n\n其中 ' + disabled + ' 个渠道正由守卫禁用，解绑后会保持禁用。' : '')
+    + '\n\n解绑后守卫不再自动禁用或恢复这些渠道。';
+  if (!window.confirm(warn)) return;
+  const btn = $('#guardUnbindAll');
+  guardBusy = true;
+  if (btn){ btn.disabled = true; btn.textContent = '解绑中…'; }
+  try {
+    const result = await guardPost('/api/guard/unbind-all', {});
+    toast(result.count ? ('已解绑 ' + result.count + ' 个账户的渠道') : '当前没有渠道绑定');
+    await loadGuardStatus();
+    renderGuardMeta();
+    if (guardOpen) renderGuardBindings();
+    refreshAll();
+  } catch (e) {
+    toast('一键解绑失败：' + e.message, true);
+    await loadGuardStatus();
+    renderGuardMeta();
+    if (guardOpen) renderGuardBindings();
+  } finally {
+    guardBusy = false;
+    syncGuardBulkActions();
+  }
 }
 
 async function saveGuardConnection(){
@@ -1117,6 +1206,7 @@ $('#guardAutomatchNo').addEventListener('click', () => {
 });
 $('#guardRefreshChannels').addEventListener('click', refreshGuardChannels);
 $('#guardAdoptAll')?.addEventListener('click', adoptAllExternal);
+$('#guardUnbindAll')?.addEventListener('click', unbindAllGuardChannels);
 $('#guardCheckNow').addEventListener('click', async () => {
   const btn = $('#guardCheckNow');
   const old = btn.textContent;

@@ -120,6 +120,33 @@ async function renameAccount(input) {
   });
 }
 
+async function deleteAccount(input){
+  const index = Number(input && input.index);
+  if (!Number.isInteger(index) || index < 0) throw new Error('无效的账户序号');
+  const keyHint = typeof input.keyHint === 'string' ? input.keyHint : '';
+  return await withLock(() => {
+    const data = readAccountsStrict();
+    if (index >= data.accounts.length) throw new Error('账户不存在，可能已被其他程序修改，请刷新后重试');
+    const account = data.accounts[index];
+    if (!account || typeof account.apiKey !== 'string') throw new Error('账户数据异常，已停止写入');
+    if (keyHint && maskKey(account.apiKey) !== keyHint) throw new Error('账户顺序已变化，请刷新后重试');
+    data.accounts.splice(index, 1);
+    if (typeof data.rotationIndex === 'number'){
+      if (index < data.rotationIndex) data.rotationIndex -= 1;
+      if (!(data.rotationIndex >= 0) || data.rotationIndex >= data.accounts.length) data.rotationIndex = 0;
+    }
+    data.version = 1;
+    atomicWrite(ACCOUNTS_FILE, JSON.stringify(data, null, 2) + '\n');
+    return {
+      index,
+      label: accountLabel(account, index),
+      keyHint: maskKey(account.apiKey),
+      fingerprint: fingerprintOf(account.apiKey),
+      remaining: data.accounts.length,
+    };
+  });
+}
+
 // ---- usage ----
 function parseUsage(obj){
   if (!obj || typeof obj !== 'object' || typeof obj.usage !== 'object' || !obj.usage) return null;
@@ -423,6 +450,12 @@ async function handleGuard(req, res, pathname, url){
       const binding = await guard.unbind(body.fingerprint);
       return sendJson(res, 200, { ok: true, binding });
     }
+    if (pathname === '/api/guard/unbind-all' && method === 'POST') {
+      requireSameOrigin();
+      await readJsonBody();
+      const result = guard.unbindAll();
+      return sendJson(res, 200, { ok: true, ...result });
+    }
     if (pathname === '/api/guard/adopt' && method === 'POST') {
       requireSameOrigin();
       const body = await readJsonBody();
@@ -443,7 +476,9 @@ async function handleGuard(req, res, pathname, url){
     }
     return sendJson(res, 404, { error: 'not found' });
   } catch (e) {
-    return sendJson(res, e.statusCode && e.statusCode >= 400 ? e.statusCode : 400, { error: String(e.message || e), status: guard.publicConfig() });
+    const code = e.statusCode && e.statusCode >= 400 ? e.statusCode : 400;
+    // new-api 的上游 401 不能原样返回：前端会把 401 当成控制台会话过期并跳 /login。
+    return sendJson(res, code === 401 ? 400 : code, { error: String(e.message || e), status: guard.publicConfig() });
   }
 }
 
@@ -602,6 +637,25 @@ const server = http.createServer(async (req, res) => {
         try { body = JSON.parse((await readBody(req)) || '{}'); } catch (e) { return sendJson(res, 400, { error: '无效的请求体' }); }
         try { const acct = await renameAccount(body); return sendJson(res, 200, { ok: true, account: acct }); }
         catch (e) { return sendJson(res, 400, { error: String(e.message || e) }); }
+      }
+      if (req.method === 'DELETE') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'forbidden' });
+        let body;
+        try { body = JSON.parse((await readBody(req)) || '{}'); } catch (e) { return sendJson(res, 400, { error: '无效的请求体' }); }
+        try {
+          const acct = await deleteAccount(body);
+          // 账户已从账户池删除；若它还绑着渠道，一并解除绑定，避免留下孤立绑定。
+          let binding = null, bindingError = '';
+          try {
+            const found = guard.bindingOf(acct.fingerprint);
+            if (found) {
+              await guard.unbind(acct.fingerprint);
+              binding = { channelId: found.channelId, name: found.name || '' };
+            }
+          } catch (e) { bindingError = String(e.message || e); }
+          delete acct.fingerprint;
+          return sendJson(res, 200, { ok: true, account: acct, binding, bindingError });
+        } catch (e) { return sendJson(res, 400, { error: String(e.message || e) }); }
       }
       const a = loadAccounts();
       return sendJson(res, 200, { source: a.source, exists: a.exists, error: a.error||null, accounts: a.accounts.map((x,i)=>({ index:i, label: accountLabel(x,i), role:x.role||'primary', enabled:x.enabled!==false, keyHint: maskKey(x.apiKey) })) });

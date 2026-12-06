@@ -563,6 +563,28 @@ function createGuard(options) {
     return binding;
   }
 
+  function bindingOf(fingerprint) {
+    return config.bindings[fingerprint] || null;
+  }
+
+  // 解除全部绑定；不触发远程调用，渠道状态保持原样（守卫禁用的渠道仍然禁用）。
+  function unbindAll() {
+    const entries = Object.entries(config.bindings);
+    for (const [fp, binding] of entries) {
+      const channelState = state.channels[binding.channelId];
+      if (channelState && channelState.fingerprint === fp) delete state.channels[binding.channelId];
+      delete config.bindings[fp];
+    }
+    if (entries.length) {
+      saveConfigFile();
+      saveState(true);
+    }
+    return {
+      count: entries.length,
+      channels: entries.map(([, binding]) => ({ channelId: binding.channelId, name: binding.name || '' })),
+    };
+  }
+
   function saveConfig(patch) {
     if (!patch || typeof patch !== 'object') throw new GuardError('无效的配置');
     const next = { ...config, bindings: { ...config.bindings } };
@@ -1076,7 +1098,9 @@ function createGuard(options) {
     getChannels,
     automatch,
     bind,
+    bindingOf,
     unbind,
+    unbindAll,
     adoptExternal,
     releaseAdoption,
     manualAction,

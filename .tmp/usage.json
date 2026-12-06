@@ -1,0 +1,1534 @@
+﻿{
+    "fetchedAt":  1796575840776,
+    "source":  {
+                   "type":  "remote",
+                   "endpoint":  "https://opencode.ai/zen/go/v1/usage"
+               },
+    "accountsFile":  "C:\\Users\\comum\\.config\\opencode\\opencode-go-accounts.json",
+    "accounts":  [
+                     {
+                         "index":  0,
+                         "fingerprint":  "d6df43048c0c66f0",
+                         "label":  "Account 1",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...c82V",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:42.341Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-02T06:19:13.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  2260,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  17,
+                                       "channelName":  "opencode_01",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179254,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  1,
+                         "fingerprint":  "31feedfd20b6f167",
+                         "label":  "Account 2",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...2GxK",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.507Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-02T09:01:15.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1405,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  18,
+                                       "channelName":  "opencode_02",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179254,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  2,
+                         "fingerprint":  "bc15e3fc1786f1a2",
+                         "label":  "Account 3",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...nrsk",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.118Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-02T09:09:41.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1036,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  19,
+                                       "channelName":  "opencode_03",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179254,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  3,
+                         "fingerprint":  "f6369362462efa9a",
+                         "label":  "Account 4",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...DvR-",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.454Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-02T11:33:04.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1353,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  20,
+                                       "channelName":  "opencode_04",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179254,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  4,
+                         "fingerprint":  "92e2b5172c0ed97a",
+                         "label":  "Account 5",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...PqwD",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:42.298Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-03T09:41:44.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  2221,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  24,
+                                       "channelName":  "opencode_05",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179255,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  5,
+                         "fingerprint":  "eb5716b6fffb9664",
+                         "label":  "Account 6",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...Av5m",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.096Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-03T09:50:36.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1023,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  25,
+                                       "channelName":  "opencode_06",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179255,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  6,
+                         "fingerprint":  "4e429dd0bd084b1d",
+                         "label":  "Account 7",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...tkyy",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.442Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-03T09:57:02.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1334,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  26,
+                                       "channelName":  "opencode_07",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179255,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  7,
+                         "fingerprint":  "5417c5b18fb3ab84",
+                         "label":  "Account 8",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...0XnF",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.090Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-03T10:10:45.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1022,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  27,
+                                       "channelName":  "opencode_08",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  [
+                                                      "weekly"
+                                                  ],
+                                       "remaining":  {
+                                                         "rolling":  100,
+                                                         "weekly":  0,
+                                                         "monthly":  50
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-06T06:44:27.397Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-03T10:10:45.000Z"
+                                                    },
+                                       "lastActionAt":  1796521499799,
+                                       "lastAction":  "disable"
+                                   }
+                     },
+                     {
+                         "index":  8,
+                         "fingerprint":  "77a7bf597d35a23c",
+                         "label":  "Account 9",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...6fWs",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.450Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-03T13:36:03.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1365,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  28,
+                                       "channelName":  "opencode_09",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179255,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  9,
+                         "fingerprint":  "c45c41e3414e040d",
+                         "label":  "Account 10",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...5q8y",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.452Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-03T13:40:27.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1365,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  29,
+                                       "channelName":  "opencode_10",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179255,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  10,
+                         "fingerprint":  "00fd9b0d439f18d4",
+                         "label":  "Account 11",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...pOmm",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.096Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  99,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  49,
+                                                       "resetsAt":  "2027-01-03T14:44:51.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1022,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "额度临界",
+                                        "message":  "本周窗口仅剩 1.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  30,
+                                       "channelName":  "opencode_11",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  [
+                                                      "weekly"
+                                                  ],
+                                       "remaining":  {
+                                                         "rolling":  61,
+                                                         "weekly":  1,
+                                                         "monthly":  51
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-05T13:57:13.000Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-03T14:44:51.000Z"
+                                                    },
+                                       "lastActionAt":  1796477207120,
+                                       "lastAction":  "disable"
+                                   }
+                     },
+                     {
+                         "index":  11,
+                         "fingerprint":  "def4c84a692263d4",
+                         "label":  "Account 12",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...DoxL",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.092Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-03T14:53:19.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1021,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  31,
+                                       "channelName":  "opencode_12",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179255,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  12,
+                         "fingerprint":  "3341e164cb3e520c",
+                         "label":  "Account 13",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...ojAI",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.112Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-03T17:40:58.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1024,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  37,
+                                       "channelName":  "opencode_13",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  [
+                                                      "weekly"
+                                                  ],
+                                       "remaining":  {
+                                                         "rolling":  74,
+                                                         "weekly":  0,
+                                                         "monthly":  50
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-06T03:15:13.000Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-03T17:40:58.000Z"
+                                                    },
+                                       "lastActionAt":  1796521500405,
+                                       "lastAction":  "disable"
+                                   }
+                     },
+                     {
+                         "index":  13,
+                         "fingerprint":  "2aa98646621f6f64",
+                         "label":  "Account 14",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...sC-P",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.450Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  99,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  49,
+                                                       "resetsAt":  "2027-01-03T17:45:06.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1364,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "额度临界",
+                                        "message":  "本周窗口仅剩 1.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  38,
+                                       "channelName":  "opencode_14",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179255,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  14,
+                         "fingerprint":  "e9b0202f704c2126",
+                         "label":  "Account 15",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...idHW",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.453Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-04T17:45:47.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1350,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  42,
+                                       "channelName":  "opencode_15",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  [
+                                                      "weekly"
+                                                  ],
+                                       "remaining":  {
+                                                         "rolling":  100,
+                                                         "weekly":  0,
+                                                         "monthly":  50
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-06T06:44:28.208Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-04T17:45:47.000Z"
+                                                    },
+                                       "lastActionAt":  1796521500810,
+                                       "lastAction":  "disable"
+                                   }
+                     },
+                     {
+                         "index":  15,
+                         "fingerprint":  "070633737f87c301",
+                         "label":  "Account 16",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...YLdQ",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.449Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  99,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  49,
+                                                       "resetsAt":  "2027-01-04T17:50:11.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1347,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "额度临界",
+                                        "message":  "本周窗口仅剩 1.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  43,
+                                       "channelName":  "opencode_16",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  [
+                                                      "weekly"
+                                                  ],
+                                       "remaining":  {
+                                                         "rolling":  71,
+                                                         "weekly":  1,
+                                                         "monthly":  51
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-06T07:36:33.000Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-04T17:50:11.000Z"
+                                                    },
+                                       "lastActionAt":  1796539947476,
+                                       "lastAction":  "disable"
+                                   }
+                     },
+                     {
+                         "index":  16,
+                         "fingerprint":  "cf98373f51bad8ca",
+                         "label":  "Account 17",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...W7DX",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.521Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  99,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  49,
+                                                       "resetsAt":  "2027-01-04T18:53:06.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1424,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "额度临界",
+                                        "message":  "本周窗口仅剩 1.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  44,
+                                       "channelName":  "opencode_17",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  [
+                                                      "weekly"
+                                                  ],
+                                       "remaining":  {
+                                                         "rolling":  48,
+                                                         "weekly":  1,
+                                                         "monthly":  51
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-05T19:56:00.000Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-04T18:53:06.000Z"
+                                                    },
+                                       "lastActionAt":  1796494454563,
+                                       "lastAction":  "disable"
+                                   }
+                     },
+                     {
+                         "index":  17,
+                         "fingerprint":  "2bde028f55bddc8f",
+                         "label":  "Account 18",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...eGvp",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.085Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-04T18:58:50.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1986,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  45,
+                                       "channelName":  "opencode_18",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  [
+                                                      "weekly"
+                                                  ],
+                                       "remaining":  {
+                                                         "rolling":  100,
+                                                         "weekly":  0,
+                                                         "monthly":  50
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-06T06:44:28.198Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-04T18:58:50.000Z"
+                                                    },
+                                       "lastActionAt":  1796521501825,
+                                       "lastAction":  "disable"
+                                   }
+                     },
+                     {
+                         "index":  18,
+                         "fingerprint":  "834a52731e3d676a",
+                         "label":  "Account 19",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...tysx",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.451Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-04T19:52:52.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1345,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  46,
+                                       "channelName":  "opencode_19",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  [
+                                                      "weekly"
+                                                  ],
+                                       "remaining":  {
+                                                         "rolling":  100,
+                                                         "weekly":  0,
+                                                         "monthly":  50
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-06T06:44:28.197Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-04T19:52:52.000Z"
+                                                    },
+                                       "lastActionAt":  1796521502362,
+                                       "lastAction":  "disable"
+                                   }
+                     },
+                     {
+                         "index":  19,
+                         "fingerprint":  "67fa5532def07c54",
+                         "label":  "Account 20",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...jrUK",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.448Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  99,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  49,
+                                                       "resetsAt":  "2027-01-03T15:11:29.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1346,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "额度临界",
+                                        "message":  "本周窗口仅剩 1.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  34,
+                                       "channelName":  "opencode_20",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  [
+                                                      "weekly"
+                                                  ],
+                                       "remaining":  {
+                                                         "rolling":  93,
+                                                         "weekly":  1,
+                                                         "monthly":  51
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-05T18:57:23.000Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-03T15:11:29.000Z"
+                                                    },
+                                       "lastActionAt":  1796487253554,
+                                       "lastAction":  "disable"
+                                   }
+                     },
+                     {
+                         "index":  20,
+                         "fingerprint":  "9bc5604ef57836b5",
+                         "label":  "Account 21",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...sB9g",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  0,
+                                                       "resetsAt":  "2026-12-06T21:50:41.073Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "rate-limited",
+                                                      "percent":  100,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  50,
+                                                       "resetsAt":  "2027-01-03T15:18:43.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1020,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "窗口限流",
+                                        "message":  "本周窗口已限流"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  35,
+                                       "channelName":  "opencode_21",
+                                       "status":  2,
+                                       "phase":  "disabled_by_guard",
+                                       "armed":  true,
+                                       "adopted":  true,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796480179255,
+                                       "lastAction":  "adopt"
+                                   }
+                     },
+                     {
+                         "index":  21,
+                         "fingerprint":  "313a1648fa6e2d3b",
+                         "label":  "Account 22",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...pZ5S",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  72,
+                                                       "resetsAt":  "2026-12-06T17:12:17.000Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  99,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  49,
+                                                       "resetsAt":  "2027-01-05T16:05:51.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1019,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "额度临界",
+                                        "message":  "本周窗口仅剩 1.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  47,
+                                       "channelName":  "opencode_22",
+                                       "status":  1,
+                                       "phase":  "active",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  1796523121251,
+                                       "lastAction":  "enable"
+                                   }
+                     },
+                     {
+                         "index":  22,
+                         "fingerprint":  "52e5fadc307d92e7",
+                         "label":  "Account 23",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...utyJ",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  58,
+                                                       "resetsAt":  "2026-12-06T17:22:12.000Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  99,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  49,
+                                                       "resetsAt":  "2027-01-05T16:19:34.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1362,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "额度临界",
+                                        "message":  "本周窗口仅剩 1.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  48,
+                                       "channelName":  "opencode_23",
+                                       "status":  1,
+                                       "phase":  "active",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  {
+                                                         "rolling":  0,
+                                                         "weekly":  58,
+                                                         "monthly":  79
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-06T02:20:48.000Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-05T16:19:34.000Z"
+                                                    },
+                                       "lastActionAt":  1796523720169,
+                                       "lastAction":  "enable"
+                                   }
+                     },
+                     {
+                         "index":  23,
+                         "fingerprint":  "09804710877967e3",
+                         "label":  "Account 24",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...BmGM",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  16,
+                                                       "resetsAt":  "2026-12-06T17:26:19.000Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  99,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  49,
+                                                       "resetsAt":  "2027-01-05T16:23:03.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  2878,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "额度临界",
+                                        "message":  "本周窗口仅剩 1.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  49,
+                                       "channelName":  "opencode_24",
+                                       "status":  1,
+                                       "phase":  "active",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  {
+                                                         "rolling":  0,
+                                                         "weekly":  58,
+                                                         "monthly":  79
+                                                     },
+                                       "resetsAt":  {
+                                                        "rolling":  "2026-12-06T02:23:47.000Z",
+                                                        "weekly":  "2026-12-07T00:00:00.000Z",
+                                                        "monthly":  "2027-01-05T16:23:03.000Z"
+                                                    },
+                                       "lastActionAt":  1796523960101,
+                                       "lastAction":  "enable"
+                                   }
+                     },
+                     {
+                         "index":  24,
+                         "fingerprint":  "7c97850f61f6289e",
+                         "label":  "Account 25",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...0YnL",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  99,
+                                                       "resetsAt":  "2026-12-06T18:30:43.000Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  44,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  22,
+                                                       "resetsAt":  "2027-01-06T05:37:09.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  1343,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "额度临界",
+                                        "message":  "5 小时窗口仅剩 1.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  51,
+                                       "channelName":  "opencode_30",
+                                       "status":  1,
+                                       "phase":  "active",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  0,
+                                       "lastAction":  ""
+                                   }
+                     },
+                     {
+                         "index":  25,
+                         "fingerprint":  "f766f989018e909e",
+                         "label":  "Account 26",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...50yN",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  99,
+                                                       "resetsAt":  "2026-12-06T18:55:45.000Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  39,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  19,
+                                                       "resetsAt":  "2027-01-06T05:39:06.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  2292,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "critical",
+                                        "label":  "额度临界",
+                                        "message":  "5 小时窗口仅剩 1.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  53,
+                                       "channelName":  "opencode_31",
+                                       "status":  1,
+                                       "phase":  "active",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  0,
+                                       "lastAction":  ""
+                                   }
+                     },
+                     {
+                         "index":  26,
+                         "fingerprint":  "5f378bd510f12696",
+                         "label":  "Account 27",
+                         "role":  "primary",
+                         "enabled":  true,
+                         "keyHint":  "...9uV6",
+                         "kind":  "ok",
+                         "usage":  {
+                                       "rolling":  {
+                                                       "status":  "ok",
+                                                       "percent":  86,
+                                                       "resetsAt":  "2026-12-06T18:55:51.000Z"
+                                                   },
+                                       "weekly":  {
+                                                      "status":  "ok",
+                                                      "percent":  34,
+                                                      "resetsAt":  "2026-12-07T00:00:00.000Z"
+                                                  },
+                                       "monthly":  {
+                                                       "status":  "ok",
+                                                       "percent":  17,
+                                                       "resetsAt":  "2027-01-06T05:40:50.000Z"
+                                                   }
+                                   },
+                         "checkedAt":  1796575840776,
+                         "latencyMs":  2635,
+                         "statusCode":  200,
+                         "health":  {
+                                        "state":  "warning",
+                                        "label":  "额度偏低",
+                                        "message":  "5 小时窗口仅剩 14.0%"
+                                    },
+                         "guard":  {
+                                       "bound":  true,
+                                       "enabled":  true,
+                                       "dryRun":  false,
+                                       "disableAtPercent":  1,
+                                       "channelId":  54,
+                                       "channelName":  "opencode_32",
+                                       "status":  1,
+                                       "phase":  "active",
+                                       "armed":  true,
+                                       "adopted":  false,
+                                       "planned":  null,
+                                       "reason":  null,
+                                       "remaining":  null,
+                                       "resetsAt":  null,
+                                       "lastActionAt":  0,
+                                       "lastAction":  ""
+                                   }
+                     }
+                 ],
+    "aggregate":  {
+                      "rolling":  2270,
+                      "weekly":  191,
+                      "monthly":  1450,
+                      "okAccounts":  27,
+                      "totalAccounts":  27,
+                      "health":  {
+                                     "healthy":  0,
+                                     "warning":  1,
+                                     "critical":  26,
+                                     "error":  0,
+                                     "disabled":  0
+                                 }
+                  }
+}

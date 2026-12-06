@@ -41,7 +41,7 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 2. **粘贴 Key 并保存** — 回到弹窗粘贴 Key（可加标签、选角色 primary / overage_fallback），点「保存到账户池」。
 3. 保存后 Key 立即写入本机账户文件，面板会立刻发起一次远程健康检查；**若要让 OpenCode 真正用新 Key 做轮换，需要重启一次 OpenCode**（面板会提示）。
 
-**隔离保存**：每个账户是账户文件里独立的一条记录（`apiKey` + `label` + `role` + `addedAt`），一次性原子写入、与插件共用同一把锁；前端/页面永远只显示密钥后 4 位，完整 Key 只在保存那一刻由本机服务写入磁盘。相同 Key 会自动拒绝重复添加。
+**隔离保存**：每个账户是账户文件里独立的一条记录（`apiKey` + `label` + `role` + `addedAt`），一次性原子写入、与插件共用同一把锁；前端/页面永远只显示密钥后 4 位，完整 Key 只在保存那一刻由本机服务写入磁盘。相同 Key 会自动拒绝重复添加。弹窗底部的「已保存账户」每行右侧都有「删除」，可随时移除不再使用的 Key。
 
 ## 重命名账户
 
@@ -51,13 +51,22 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 - 名称长度为 1–60 字，改完立即写入账户文件的 `label` 字段并同步到卡片与健康表格。
 - 清空名称并保存会恢复默认的 `Account N`，不会删除账户、Key 或影响轮换顺序。
 
+## 删除账户
+
+打开 **＋ 添加 Key**，在「已保存账户」列表里点目标行右侧的「删除」，确认后该 Key 会从账户文件移除：
+
+- 删除前会二次确认，并校验账户顺序（列表过期时会提示刷新重试），避免删错账户。
+- 剩余账户按新顺序重新编号，`rotationIndex` 会同步调整，不会跳号或越界。
+- 若该账户已绑定 new-api 渠道，绑定会一并解除，避免留下孤立绑定；渠道当前状态不变（由守卫禁用的渠道仍保持禁用，需要手动恢复或重新接管）。
+- 删除不可撤销，但可以重新添加同一个 Key。若要让 OpenCode 停止使用被删的 Key 参与轮换，删除后重启一次 OpenCode。
+
 ## 渠道联动（自动禁用 new-api 渠道）
 
 在控制台右上角 **设置** 里完成，不需要改 new-api：
 
 1. 填写 new-api 的 **HTTPS 地址**（支持 nginx 反代和子路径）。
 2. 粘贴一个管理员 PAT（在 new-api 面板创建，勾选 **读取渠道 + 运维渠道**），点「保存并测试」。
-3. 在「账户 ↔ 渠道绑定」里给每个 Key 选一个渠道；也可以点「按 Key 自动匹配」（会把完整 Key 作为查询参数发给 new-api，可能被 nginx 访问日志记录，确认后再用）。
+3. 在「账户 ↔ 渠道绑定」里给每个 Key 选一个渠道；也可以点「按 Key 自动匹配」（会把完整 Key 作为查询参数发给 new-api，可能被 nginx 访问日志记录，确认后再用）。绑定错乱或想重新开始时，点「一键解绑」可清空全部绑定；解绑只影响守卫的自动管理，不会改变渠道当前状态。
 4. 先保持 **演练模式**，在「最近动作」里确认判断正确，再关闭演练、打开「启用联动」。
 
 ### 规则
@@ -92,7 +101,7 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 
 ## 文件
 
-- `server.js` — 零依赖 Node 服务（读 Key、远程查额度与健康状态、提供添加 Key / 重命名 / 渠道联动接口）
+- `server.js` — 零依赖 Node 服务（读 Key、远程查额度与健康状态、提供添加 / 重命名 / 删除 Key 与渠道联动接口）
 - `auth.js` — 登录支持（scrypt 密码哈希、HMAC 会话、登录节流；`node auth.js hash/secret` 生成配置值）
 - `newapi-guard.js` — 渠道联动模块（new-api 客户端、绑定、巡检状态机、持久化）
 - `public/` — 前端（`index.html` / `login.html` / `styles.css` / `app.js`）
@@ -119,15 +128,17 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 - `GET  /api/accounts` 账户列表（密钥仅后 4 位）
 - `POST /api/accounts` 添加账户 `{ apiKey, label?, role? }`
 - `PATCH /api/accounts` 重命名账户 `{ index, label, keyHint? }`（`label` 为空则恢复默认名）
+- `DELETE /api/accounts` 删除账户 `{ index, keyHint? }`，同时解除其渠道绑定
 - `GET  /api/guard/status` 联动配置、连接状态、绑定与最近动作（PAT 只返回掩码）
 - `POST /api/guard/config` 保存地址 / PAT / 开关 / 阈值 / 绑定（PAT 只写不读）
 - `POST /api/guard/test` 测试 new-api 连接与读取权限
 - `GET  /api/guard/channels` 代理 new-api 渠道列表
 - `POST /api/guard/automatch` 按 Key 搜索未绑定账户，返回建议（不自动写入）
 - `POST /api/guard/bind` / `POST /api/guard/unbind` 绑定 / 解绑
+- `POST /api/guard/unbind-all` 解除全部渠道绑定（不改变渠道状态）
 - `POST /api/guard/check` 立即执行一轮巡检
 - `POST /api/guard/action` 手动禁用 / 恢复
-- `POST` / `PATCH` / 联动写接口均只接受同源请求，防止其他网站写入本地面板
+- `POST` / `PATCH` / `DELETE` / 联动写接口均只接受同源请求，防止其他网站写入本地面板
 
 ## 隐私与安全
 
@@ -164,6 +175,12 @@ node auth.js secret            # -> DASHBOARD_SESSION_SECRET（openssl rand -hex
 - 部署时建议在 nginx 侧删掉 `auth_basic` 两行，保留 TLS / HSTS 和 `limit_req`；`auth_basic` 会盖过应用内登录页。
 
 ## 常见问题
+
+### 打开设置就刷新页面 / 跳到 /login
+
+这是 new-api 的 PAT 失效（new-api 返回 401 `invalid access token`）触发的：旧前端把所有 401 都当成控制台会话过期，于是跳 `/login`；未启用登录时 `/login` 又会 302 回首页，看起来就是“一点设置整页刷新”。
+
+现已修复：只有控制台自身返回的 `{ "error": "unauthorized", "login": "/login" }` 才跳登录页，new-api 的 401 直接在设置里显示错误。PAT 失效时在设置里重新创建并保存一个 PAT（勾选「读取渠道 + 运维渠道」）即可，守卫会恢复巡检。
 
 ### 域名解析失败
 
