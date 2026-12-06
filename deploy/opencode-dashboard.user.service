@@ -1,0 +1,43 @@
+[Unit]
+Description=OpenCode Go usage dashboard (local web panel + new-api guard)
+Documentation=file://__APP_DIR__/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 用户级服务：由 systemd --user 以当前普通用户身份运行，不需要 root
+# HOME 显式给出：server.js 用 HOME 定位 ~/.config/opencode
+Environment=HOME=%h
+Environment=NODE_ENV=production
+Environment=PORT=__PORT__
+# 只监听回环地址；对外访问走 nginx 反代，不要改成 0.0.0.0
+Environment=HOST=127.0.0.1
+# 通过 nginx 用域名访问时必填，否则「添加 Key / 保存设置」会 403
+Environment=DASHBOARD_ALLOWED_ORIGINS=__ORIGINS__
+# new-api 用自签或内网 CA 时，取消下一行注释并指向 PEM
+#Environment=NEWAPI_CA_FILE=%h/.config/opencode/newapi-ca.pem
+
+WorkingDirectory=__APP_DIR__
+ExecStart=__NODE__ __APP_DIR__/server.js
+Restart=always
+RestartSec=3
+SyslogIdentifier=opencode-dashboard
+StandardOutput=journal
+StandardError=journal
+
+# 轻量加固
+# 只保留不需要 namespacing 的那一项，保证任何 Ubuntu 版本都能起来。
+# 下面的 ProtectSystem / PrivateTmp 依赖非特权 user namespace，
+# Ubuntu 23.10+ 的 AppArmor 默认限制它，开了可能报
+# "Failed to set up mount namespacing: Operation not permitted" 导致服务起不来。
+# 服务本身已经是普通用户，这些加固的收益有限；确认自己环境支持后再取消注释。
+NoNewPrivileges=yes
+#PrivateTmp=yes
+#ProtectSystem=full
+#ProtectKernelTunables=yes
+#ProtectControlGroups=yes
+#RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=default.target

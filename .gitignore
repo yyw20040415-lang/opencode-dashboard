@@ -1,0 +1,16 @@
+# 运行时产物，不进仓库
+dashboard.log
+dashboard.err.log
+*.log
+
+# 本机调试用的临时请求头
+headers_login.txt
+
+# 账户/守卫配置永远不该进仓库（真实路径在 ~/.config/opencode）
+opencode-go-accounts.json
+newapi-guard.json
+newapi-guard-state.json
+
+node_modules/
+.DS_Store
+Thumbs.db

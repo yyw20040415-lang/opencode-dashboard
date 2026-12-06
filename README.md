@@ -1,6 +1,6 @@
 # OpenCode Go 用量控制台
 
-本地网页面板：实时查看多个 OpenCode Go API Key 的**远程额度**与**健康状态**，并能在网页里直接添加 Key、给每个账户改一个看得懂的名字。每个 Key 都独立调用 OpenCode 的远程额度接口，因此可以一眼定位正常、额度偏低、窗口限流、无效 Key、订阅权限异常或网络故障的账户。界面为浅色简洁风格，账户卡片按屏幕宽度自动铺满（1080p 下一行 6 个）。
+本地网页面板：实时查看多个 OpenCode Go API Key 的**远程额度**与**健康状态**，并能在网页里直接添加 Key、给每个账户改一个看得懂的名字。还可以把额度告警联动到 new-api：任一窗口耗尽时自动禁用对应渠道，恢复后自动启用。每个 Key 都独立调用 OpenCode 的远程额度接口，因此可以一眼定位正常、额度偏低、窗口限流、无效 Key、订阅权限异常或网络故障的账户。界面为浅色简洁风格，账户卡片按屏幕宽度自动铺满（1080p 下一行 6 个）。
 
 ## 启动 / 停止
 
@@ -13,6 +13,25 @@
 
 打开浏览器访问 http://127.0.0.1:8790 （启动脚本会自动打开）。
 只需用完即关：测完双击 `stop-dashboard.cmd` 即可。端口可用 `set PORT=8800` 更改。
+
+## 部署到 Ubuntu 服务器
+
+面板常驻 Linux 服务器，**以普通用户身份**跑成 systemd 用户服务（无 root），nginx 反代加 Basic Auth。
+**推荐用 GitHub Actions 部署**：推送即发布，首次安装也由 CI 完成，全程不需要 sudo。
+
+```bash
+# CI 里执行的入口；想手工装就自己跑这一条
+git push origin main        # → Actions 自动安装/更新
+bash deploy/deploy.sh --local .        # 手工安装或更新
+sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
+```
+
+服务器上只需要人工做三件事（都一次性）：放 CI 公钥、装 Node ≥ 22、开 linger。
+
+完整步骤见 [`deploy/CI-CD.md`](deploy/CI-CD.md)（CI 部署）和 [`deploy/DEPLOY.md`](deploy/DEPLOY.md)（手工部署、数据目录、排错表）。
+用域名访问时，`server.js` 的同源校验默认只放行 `127.0.0.1` / `localhost`，必须通过
+`DASHBOARD_ALLOWED_ORIGINS`（逗号分隔的主机名，不含协议和端口）放行，否则「添加 Key」「保存设置」会返回 403。
+面板自身没有登录，公网暴露务必套 nginx Basic Auth 或走 SSH 隧道。
 
 ## 在网页里添加 Key
 
@@ -32,15 +51,49 @@
 - 名称长度为 1–60 字，改完立即写入账户文件的 `label` 字段并同步到卡片与健康表格。
 - 清空名称并保存会恢复默认的 `Account N`，不会删除账户、Key 或影响轮换顺序。
 
+## 渠道联动（自动禁用 new-api 渠道）
+
+在控制台右上角 **设置** 里完成，不需要改 new-api：
+
+1. 填写 new-api 的 **HTTPS 地址**（支持 nginx 反代和子路径）。
+2. 粘贴一个管理员 PAT（在 new-api 面板创建，勾选 **读取渠道 + 运维渠道**），点「保存并测试」。
+3. 在「账户 ↔ 渠道绑定」里给每个 Key 选一个渠道；也可以点「按 Key 自动匹配」（会把完整 Key 作为查询参数发给 new-api，可能被 nginx 访问日志记录，确认后再用）。
+4. 先保持 **演练模式**，在「最近动作」里确认判断正确，再关闭演练、打开「启用联动」。
+
+### 规则
+
+| 项目 | 规则 |
+|---|---|
+| 禁用 | 5 小时、本周、本月任一窗口剩余 ≤ 1% |
+| 429 / rate-limited | 不参与判定 |
+| 恢复 | 三个窗口剩余都 > 2%，且连续 2 轮巡检满足 |
+| 冷却 | 单渠道动作后 5 分钟内不再次变更 |
+| 巡检周期 | 默认 60 秒，可在设置里调 15–600 秒；页面关闭也会继续 |
+| 恢复范围 | 只恢复守卫自己禁用的渠道；人工禁用、new-api 自动禁用不自动开 |
+| 人工接管 | 守卫禁用的渠道被手动启用后，守卫暂停；账户恢复健康后再重新接管 |
+| 绑定 | 一 Key 一渠道；绑定表即白名单；用 `sha256(apiKey)` 前 16 位做指纹 |
+| 地址变更 | 更换 new-api 地址会清空绑定，需要重新绑定 |
+
+- 月额度耗尽导致的禁用可能持续到月窗口重置，卡片和设置页会显示原因与预计恢复时间。
+- 只操作绑定表里的渠道；未绑定的账户/渠道完全不碰。
+- 每次状态变更在 new-api 审计里显示为 `manual operation`，控制台自己的 `newapi-guard.log` 记录真实原因。
+- PAT 只保存在本机服务端（`%USERPROFILE%\.config\opencode\newapi-guard.json`，0600），页面只显示掩码；控制台仍只监听 127.0.0.1。自签/内网 CA 可通过 `NEWAPI_CA_FILE` 指定 PEM。
+- 状态文件丢失时守卫不会自动恢复任何渠道（fail closed），只会在下一次额度耗尽时继续禁用。
+
 ## 数据来源
 
 | 区块 | 来源 | 说明 |
 |---|---|---|
 | 账户额度与健康状态 | `GET https://opencode.ai/zen/go/v1/usage`（每个 Key 独立远程查询） | 5 小时 / 本周 / 本月剩余百分比、重置时间、HTTP 状态、延迟、Key 健康分类和故障原因 |
 
+## 刷新方式
+
+页面刷新周期可在设置里调（默认 30 秒，15–3600 秒，只保存在本浏览器）；渠道联动的后台巡检周期在服务端单独配置（默认 60 秒）。页面刷新优先读取守卫最近一次巡检的快照，不重复请求 OC；只有快照过期或守卫未启用时，页面才触发一轮查询。点击「刷新」或自动检查时，控制台使用 SSE（`/api/monitor/stream`）返回快照；需要查询时逐个返回账户结果：每个账户的远程查询一完成，就立即更新对应位置的卡片和表格行。刷新期间旧卡片会先变暗并显示「正在检查 x/21」，更新完成的卡片恢复亮度。每张卡片右上角的 ↻ 实时查询该账户，更新后写回共享快照，不触发整轮检查，也不重置自动刷新倒计时。
+
 ## 文件
 
-- `server.js` — 零依赖 Node 服务（读 Key、远程查额度与健康状态、提供添加 Key 接口）
+- `server.js` — 零依赖 Node 服务（读 Key、远程查额度与健康状态、提供添加 Key / 重命名 / 渠道联动接口）
+- `newapi-guard.js` — 渠道联动模块（new-api 客户端、绑定、巡检状态机、持久化）
 - `public/` — 前端（`index.html` / `styles.css` / `app.js`）
 - `start-dashboard.cmd` / `start-dashboard-background.cmd` / `stop-dashboard.cmd` — 启停
 - `*.ps1` — 启停脚本实现
@@ -56,13 +109,37 @@
 
 - `GET  /api/health` 运行状态与路径
 - `GET  /api/usage` 或 `GET /api/monitor` 各 Key 的远程额度、健康状态、延迟与聚合
+- `GET  /api/monitor/stream` 同一份数据的 SSE 流：优先返回共享巡检快照；缓存过期时才逐条查询并推送账户结果，最后发聚合
+- `GET  /api/monitor/account?index=N` 实时查询一个账户的额度与健康状态，并更新共享快照（卡片右上角刷新）
 - `GET  /api/accounts` 账户列表（密钥仅后 4 位）
 - `POST /api/accounts` 添加账户 `{ apiKey, label?, role? }`
 - `PATCH /api/accounts` 重命名账户 `{ index, label, keyHint? }`（`label` 为空则恢复默认名）
-- `POST` / `PATCH` 均只接受同源请求，防止其他网站写入本地面板
+- `GET  /api/guard/status` 联动配置、连接状态、绑定与最近动作（PAT 只返回掩码）
+- `POST /api/guard/config` 保存地址 / PAT / 开关 / 阈值 / 绑定（PAT 只写不读）
+- `POST /api/guard/test` 测试 new-api 连接与读取权限
+- `GET  /api/guard/channels` 代理 new-api 渠道列表
+- `POST /api/guard/automatch` 按 Key 搜索未绑定账户，返回建议（不自动写入）
+- `POST /api/guard/bind` / `POST /api/guard/unbind` 绑定 / 解绑
+- `POST /api/guard/check` 立即执行一轮巡检
+- `POST /api/guard/action` 手动禁用 / 恢复
+- `POST` / `PATCH` / 联动写接口均只接受同源请求，防止其他网站写入本地面板
 
 ## 隐私与安全
 
 - 服务仅监听 `127.0.0.1`，不对外暴露；接口不带 CORS 通配，且写接口校验同源，其他网站无法读取或写入本地面板。
 - API Key 只在本机由本服务直接发往 `opencode.ai` 查询额度，只落盘到本机账户文件（权限 0600），前端仅显示后 4 位。
 - 面板不读取 OpenCode 本机数据库；每次刷新都由本机服务直接向 OpenCode 远程额度接口查询各 Key。
+- 渠道联动使用管理员 PAT 调用 new-api 的渠道读取 / 状态接口，只保存本机、只显示掩码；new-api 地址非 localhost 时必须 HTTPS。
+## 常见问题
+
+### 域名解析失败
+
+地址正确也可能出现：这是本机 DNS 无法解析 new-api 域名（`ENOTFOUND` / `EAI_AGAIN`），不是地址格式或 PAT 错误。守卫每 60 秒重试；成功后会清空错误并自动更新连接状态，不需要重新保存地址。
+
+排查：
+
+- 在控制台所在机器执行 `Resolve-DnsName api.comum.top`、`curl -I https://api.comum.top`；
+- 检查 VPN / 代理 / 系统 DNS；浏览器可能用 DoH，Node 用系统 DNS，结果可能不同；
+- 不要因为该错误改地址：修改 baseUrl 会清空绑定和守卫状态。
+
+同一错误在「最近动作」里最多每 10 分钟记一条（去重），实际巡检仍是每 60 秒一次。

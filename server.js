@@ -3,6 +3,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { createGuard, fingerprintOf } = require('./newapi-guard');
 
 const PORT = Number(process.env.PORT || 8790);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -163,26 +164,276 @@ function sendJson(res, code, obj){
 }
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'application/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.json':'application/json; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png' };
 
-async function handleUsage(res){
-  const { accounts } = loadAccounts();
-  const checkedAt = Date.now();
-  const rows = await Promise.all(accounts.map(async (a, i) => {
-    const base = { index: i, label: accountLabel(a, i), role: a.role || 'primary', enabled: a.enabled !== false, keyHint: maskKey(a.apiKey) };
-    if (a.enabled === false) { const row = { ...base, kind: 'disabled', checkedAt, latencyMs: 0 }; return { ...row, health: classifyAccountHealth(row) }; }
-    const r = await queryUsage(a.apiKey);
-    const row = r.ok
-      ? { ...base, kind: 'ok', usage: r.usage, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode }
-      : { ...base, kind: 'error', error: r.error, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode || null };
-    return { ...row, health: classifyAccountHealth(row) };
-  }));
-  const agg = { rolling: 0, weekly: 0, monthly: 0, okAccounts: 0, totalAccounts: rows.length, health: { healthy: 0, warning: 0, critical: 0, error: 0, disabled: 0 } };
+const USAGE_MEMO_MS = 5000;
+let usageCache = { at: 0, value: null, promise: null };
+const usageMemo = new Map();
+
+function fetchUsage(apiKey, fresh){
+  const now = Date.now();
+  let entry = usageMemo.get(apiKey);
+  if (!entry) { entry = { at: 0, value: null, promise: null }; usageMemo.set(apiKey, entry); }
+  if (entry.promise) return entry.promise;
+  if (!fresh && entry.value && now - entry.at < USAGE_MEMO_MS) return Promise.resolve(entry.value);
+  const pending = queryUsage(apiKey).then((value) => {
+    entry.value = value;
+    entry.at = Date.now();
+    return value;
+  }).finally(() => { if (entry.promise === pending) entry.promise = null; });
+  entry.promise = pending;
+  return pending;
+}
+
+function aggregateRows(rows, totalAccounts){
+  const agg = { rolling: 0, weekly: 0, monthly: 0, okAccounts: 0, totalAccounts: totalAccounts == null ? rows.length : totalAccounts, health: { healthy: 0, warning: 0, critical: 0, error: 0, disabled: 0 } };
   for (const row of rows) {
+    if (!row) continue;
     if (row.health && Object.prototype.hasOwnProperty.call(agg.health, row.health.state)) agg.health[row.health.state] += 1;
     if (row.kind !== 'ok') continue;
     agg.okAccounts += 1;
     for (const k of ['rolling','weekly','monthly']) if (row.usage[k].status === 'ok') agg[k] += (100 - row.usage[k].percent);
   }
-  sendJson(res, 200, { fetchedAt: checkedAt, source: { type: 'remote', endpoint: USAGE_URL }, accountsFile: ACCOUNTS_FILE, accounts: rows, aggregate: agg });
+  return agg;
+}
+
+async function collectUsage(){
+  const now = Date.now();
+  if (usageCache.value && now - usageCache.at < usageTtlMs()) return usageCache.value;
+  if (usageCache.promise) return usageCache.promise;
+  const pending = (async () => {
+    const { accounts } = loadAccounts();
+    const checkedAt = Date.now();
+    const rows = await Promise.all(accounts.map(async (a, i) => {
+      const base = { index: i, fingerprint: fingerprintOf(a.apiKey), label: accountLabel(a, i), role: a.role || 'primary', enabled: a.enabled !== false, keyHint: maskKey(a.apiKey) };
+      if (a.enabled === false) { const row = { ...base, kind: 'disabled', checkedAt, latencyMs: 0 }; return { ...row, health: classifyAccountHealth(row) }; }
+      const r = await fetchUsage(a.apiKey, false);
+      const row = r.ok
+        ? { ...base, kind: 'ok', usage: r.usage, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode }
+        : { ...base, kind: 'error', error: r.error, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode || null };
+      return { ...row, health: classifyAccountHealth(row) };
+    }));
+    const value = { fetchedAt: checkedAt, accounts: rows, aggregate: aggregateRows(rows, rows.length) };
+    usageCache.value = value;
+    usageCache.at = Date.now();
+    return value;
+  })();
+  usageCache.promise = pending;
+  try { return await pending; } finally { if (usageCache.promise === pending) usageCache.promise = null; }
+}
+
+const guard = createGuard({
+  dir: process.env.NEWAPI_GUARD_DIR || path.dirname(ACCOUNTS_FILE),
+  accountsFile: ACCOUNTS_FILE,
+  getAccounts: () => loadAccounts().accounts,
+  getUsage: async () => {
+    const value = await collectUsage();
+    return { accounts: value.accounts, fetchedAt: value.fetchedAt };
+  },
+});
+
+function usageTtlMs(){
+  const cfg = guard && guard.publicConfig ? guard.publicConfig() : null;
+  const interval = Number(cfg && cfg.checkIntervalMs);
+  return Math.max(5000, (Number.isFinite(interval) && interval > 0 ? interval : 60000) - 2000);
+}
+
+function guardRowInfo(info, fingerprint, guardState){
+  return info[fingerprint] || (guardState.configured ? { bound: false, enabled: guardState.enabled, disableAtPercent: guardState.disableAtPercent } : null);
+}
+
+function cacheMatchesAccounts(cached, meta){
+  if (!cached || !Array.isArray(cached.accounts) || cached.accounts.length !== meta.length) return false;
+  for (let i = 0; i < meta.length; i++){
+    const row = cached.accounts[i];
+    if (!row || row.index !== meta[i].index || row.fingerprint !== meta[i].fingerprint || row.enabled !== meta[i].enabled) return false;
+  }
+  return true;
+}
+
+function decorateRow(row, metaRow, info, guardState){
+  return { ...row, label: metaRow.label, role: metaRow.role, enabled: metaRow.enabled, keyHint: metaRow.keyHint, guard: guardRowInfo(info, metaRow.fingerprint, guardState) };
+}
+
+async function handleUsage(res){
+  const value = await collectUsage();
+  const guardState = guard.publicConfig();
+  const info = guard.getMonitorInfo();
+  const accounts = value.accounts.map((row) => ({ ...row, guard: guardRowInfo(info, row.fingerprint, guardState) }));
+  sendJson(res, 200, { fetchedAt: value.fetchedAt, source: { type: 'remote', endpoint: USAGE_URL }, accountsFile: ACCOUNTS_FILE, accounts, aggregate: value.aggregate });
+}
+
+async function handleUsageStream(req, res){
+  const { accounts } = loadAccounts();
+  const startedAt = Date.now();
+  const guardState = guard.publicConfig();
+  const info = guard.getMonitorInfo();
+  let closed = false;
+  req.on('close', () => { closed = true; });
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-store, must-revalidate',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  if (res.flushHeaders) res.flushHeaders();
+  const send = (event, data) => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+    } catch (e) { closed = true; }
+  };
+  const meta = accounts.map((a, i) => ({
+    index: i,
+    fingerprint: fingerprintOf(a.apiKey),
+    label: accountLabel(a, i),
+    role: a.role || 'primary',
+    enabled: a.enabled !== false,
+    keyHint: maskKey(a.apiKey),
+  }));
+  send('start', { accounts: meta, total: accounts.length, startedAt });
+  try {
+    const cached = usageCache.value && (Date.now() - usageCache.at < usageTtlMs()) && cacheMatchesAccounts(usageCache.value, meta)
+      ? usageCache.value
+      : null;
+    if (cached){
+      const rows = cached.accounts.map((row, i) => decorateRow(row, meta[i], info, guardState));
+      for (const row of rows) send('account', row);
+      if (!closed) send('done', { fetchedAt: cached.fetchedAt, aggregate: cached.aggregate, accounts: rows, total: rows.length });
+      return;
+    }
+    const rows = new Array(accounts.length);
+    await Promise.all(accounts.map(async (a, i) => {
+      const base = meta[i];
+      let row;
+      if (a.enabled === false) {
+        row = { ...base, kind: 'disabled', checkedAt: startedAt, latencyMs: 0 };
+      } else {
+        const r = await fetchUsage(a.apiKey, true);
+        row = r.ok
+          ? { ...base, kind: 'ok', usage: r.usage, checkedAt: startedAt, latencyMs: r.latencyMs, statusCode: r.statusCode }
+          : { ...base, kind: 'error', error: r.error, checkedAt: startedAt, latencyMs: r.latencyMs, statusCode: r.statusCode || null };
+      }
+      const full = { ...row, health: classifyAccountHealth(row) };
+      rows[i] = full;
+      send('account', { ...full, guard: guardRowInfo(info, base.fingerprint, guardState) });
+    }));
+    const aggregate = aggregateRows(rows, rows.length);
+    usageCache.value = { fetchedAt: startedAt, accounts: rows, aggregate };
+    usageCache.at = Date.now();
+    if (!closed){
+      const decorated = rows.map((row, i) => decorateRow(row, meta[i], info, guardState));
+      send('done', { fetchedAt: startedAt, aggregate, accounts: decorated, total: rows.length });
+    }
+  } catch (e) {
+    send('error', { message: String(e.message || e) });
+  } finally {
+    try { res.end(); } catch (e) {}
+  }
+}
+
+async function handleOneUsage(req, res, url){
+  const index = Number(url.searchParams.get('index'));
+  const { accounts } = loadAccounts();
+  if (!Number.isInteger(index) || index < 0 || index >= accounts.length){
+    return sendJson(res, 400, { ok: false, error: '账户序号无效' });
+  }
+  const a = accounts[index];
+  const checkedAt = Date.now();
+  const base = { index, fingerprint: fingerprintOf(a.apiKey), label: accountLabel(a, index), role: a.role || 'primary', enabled: a.enabled !== false, keyHint: maskKey(a.apiKey) };
+  let row;
+  if (a.enabled === false){
+    row = { ...base, kind: 'disabled', checkedAt, latencyMs: 0 };
+  } else {
+    const r = await fetchUsage(a.apiKey, true);
+    row = r.ok
+      ? { ...base, kind: 'ok', usage: r.usage, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode }
+      : { ...base, kind: 'error', error: r.error, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode || null };
+  }
+  const withHealth = { ...row, health: classifyAccountHealth(row) };
+  if (withHealth.kind === 'ok' && usageCache.value && Array.isArray(usageCache.value.accounts)){
+    const cached = usageCache.value.accounts[index];
+    if (cached && cached.fingerprint === base.fingerprint){
+      usageCache.value.accounts[index] = withHealth;
+      usageCache.value.aggregate = aggregateRows(usageCache.value.accounts, usageCache.value.accounts.length);
+    }
+  }
+  const guardState = guard.publicConfig();
+  const full = { ...withHealth, guard: guardRowInfo(guard.getMonitorInfo(), base.fingerprint, guardState) };
+  return sendJson(res, 200, { ok: true, row: full });
+}
+
+async function handleGuard(req, res, pathname, url){
+  const method = req.method;
+  const readJsonBody = async () => {
+    try { return JSON.parse((await readBody(req)) || '{}'); }
+    catch (e) { throw new Error('无效的请求体'); }
+  };
+  const requireSameOrigin = () => { if (!sameOrigin(req)) { const err = new Error('forbidden'); err.statusCode = 403; throw err; } };
+
+  try {
+    if (pathname === '/api/guard/status' && method === 'GET') {
+      return sendJson(res, 200, guard.getStatus(loadAccounts().accounts));
+    }
+    if (pathname === '/api/guard/config' && method === 'POST') {
+      requireSameOrigin();
+      const body = await readJsonBody();
+      const result = guard.saveConfig(body);
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    if (pathname === '/api/guard/test' && method === 'POST') {
+      requireSameOrigin();
+      const connection = await guard.testConnection();
+      return sendJson(res, 200, { ok: true, connection, status: guard.publicConfig() });
+    }
+    if (pathname === '/api/guard/check' && method === 'POST') {
+      requireSameOrigin();
+      await readJsonBody();
+      const result = await guard.evaluate('manual');
+      return sendJson(res, 200, { ok: true, result, status: guard.publicConfig() });
+    }
+    if (pathname === '/api/guard/channels' && method === 'GET') {
+      const items = await guard.getChannels(url.searchParams.get('force') === '1');
+      return sendJson(res, 200, { ok: true, channels: items });
+    }
+    if (pathname === '/api/guard/automatch' && method === 'POST') {
+      requireSameOrigin();
+      await readJsonBody();
+      const items = await guard.automatch();
+      return sendJson(res, 200, { ok: true, items });
+    }
+    if (pathname === '/api/guard/bind' && method === 'POST') {
+      requireSameOrigin();
+      const body = await readJsonBody();
+      const result = await guard.bind(body.fingerprint, body.channelId);
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    if (pathname === '/api/guard/unbind' && method === 'POST') {
+      requireSameOrigin();
+      const body = await readJsonBody();
+      const binding = await guard.unbind(body.fingerprint);
+      return sendJson(res, 200, { ok: true, binding });
+    }
+    if (pathname === '/api/guard/adopt' && method === 'POST') {
+      requireSameOrigin();
+      const body = await readJsonBody();
+      const result = await guard.adoptExternal(body.fingerprint || null);
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    if (pathname === '/api/guard/release' && method === 'POST') {
+      requireSameOrigin();
+      const body = await readJsonBody();
+      const result = guard.releaseAdoption(body.fingerprint);
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    if (pathname === '/api/guard/action' && method === 'POST') {
+      requireSameOrigin();
+      const body = await readJsonBody();
+      const result = await guard.manualAction(body.fingerprint, body.action);
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+    return sendJson(res, 404, { error: 'not found' });
+  } catch (e) {
+    return sendJson(res, e.statusCode && e.statusCode >= 400 ? e.statusCode : 400, { error: String(e.message || e), status: guard.publicConfig() });
+  }
 }
 
 function readBody(req, max){
@@ -193,13 +444,20 @@ function readBody(req, max){
     req.on('error', reject);
   });
 }
+// Extra hostnames allowed to POST/PATCH when the panel is served through a reverse proxy.
+// DASHBOARD_ALLOWED_ORIGINS="dash.example.com,10.0.0.5"  (comma separated, exact host, no scheme/port)
+const ALLOWED_ORIGIN_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+for (const entry of String(process.env.DASHBOARD_ALLOWED_ORIGINS || '').split(',')) {
+  const host = entry.trim().toLowerCase();
+  if (host) ALLOWED_ORIGIN_HOSTS.add(host);
+}
 function sameOrigin(req){
   const origin = req.headers.origin || '';
   if (!origin) return true;
   try {
     const u = new URL(origin);
     const host = req.headers.host || '';
-    return u.host === host && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+    return u.host === host && ALLOWED_ORIGIN_HOSTS.has(u.hostname.toLowerCase());
   } catch (e) { return false; }
 }
 
@@ -208,7 +466,10 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
     if (p === '/api/health') return sendJson(res, 200, { ok: true, home: HOME, accountsFile: ACCOUNTS_FILE, accountsExists: fs.existsSync(ACCOUNTS_FILE), source: USAGE_URL, node: process.version, uptime: process.uptime() });
+    if (p === '/api/monitor/account') return await handleOneUsage(req, res, url);
+    if (p === '/api/monitor/stream') return await handleUsageStream(req, res);
     if (p === '/api/usage' || p === '/api/monitor') return await handleUsage(res);
+    if (p.startsWith('/api/guard/')) return await handleGuard(req, res, p, url);
     if (p === '/api/accounts') {
       if (req.method === 'POST') {
         if (!sameOrigin(req)) return sendJson(res, 403, { error: 'forbidden' });
@@ -244,4 +505,6 @@ server.listen(PORT, HOST, () => {
   console.log('OpenCode dashboard running at http://' + HOST + ':' + PORT);
   console.log('  accounts file: ' + ACCOUNTS_FILE + (fs.existsSync(ACCOUNTS_FILE) ? '' : '  (missing - add accounts first)'));
   console.log('  remote usage : ' + USAGE_URL);
+  console.log('  newapi guard : ' + guard.configFile);
+  guard.start();
 });

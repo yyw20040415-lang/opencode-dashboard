@@ -1,0 +1,91 @@
+name: Deploy dashboard
+
+# 推 main 就发布：CI 负责从零安装，也负责后续每次更新。
+# 只改文档不会触发。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server.js"
+      - "newapi-guard.js"
+      - "package.json"
+      - "public/**"
+      - "README.md"
+      - "deploy/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同时只跑一个，避免两次发布互相覆盖 ~/opencode-dashboard
+concurrency:
+  group: deploy-opencode-dashboard
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 准备 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 语法检查并打包
+        env:
+          ORIGINS: ${{ vars.DASHBOARD_ALLOWED_ORIGINS }}
+        run: |
+          set -euo pipefail
+          if [ ! -f newapi-guard.js ]; then
+            echo "::error::newapi-guard.js 不在仓库里，server.js 依赖它；先 git add newapi-guard.js 并提交"
+            exit 1
+          fi
+          node --check server.js
+          node --check newapi-guard.js
+
+          # 域名白名单不是机密，用仓库变量配置（Settings → Variables）
+          printf 'DASHBOARD_ALLOWED_ORIGINS=%s\n' "$ORIGINS" > deploy.env
+          cat deploy.env
+
+          tar -czf release.tar.gz \
+            server.js newapi-guard.js package.json public README.md deploy deploy.env
+          echo "包内容："
+          tar -tzf release.tar.gz
+
+      - name: 配置 SSH
+        env:
+          SSH_KEY: ${{ secrets.DASHBOARD_SSH_KEY }}
+          SSH_HOST_KEY: ${{ secrets.DASHBOARD_SSH_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          # 去掉 Windows 复制带来的 CR，否则 ssh 会报 "invalid format"
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          head -1 ~/.ssh/id_deploy | grep -q 'PRIVATE KEY' \
+            || { echo "::error::DASHBOARD_SSH_KEY 不是私钥全文（应以 -----BEGIN ... PRIVATE KEY----- 开头）"; exit 1; }
+          printf '%s\n' "$SSH_HOST_KEY" | tr -d '\r' > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: 上传并执行安装/发布
+        env:
+          SSH_USER: ${{ secrets.DASHBOARD_SSH_USER }}
+          SSH_HOST: ${{ secrets.DASHBOARD_SSH_HOST }}
+        run: |
+          set -euo pipefail
+          # 包里的 deploy/deploy.sh 就是执行入口：首次自动安装，之后就是发布。
+          # 直接运行包内脚本，服务器上不需要预先放任何脚本。全程无 sudo。
+          ssh -i ~/.ssh/id_deploy \
+              -o UserKnownHostsFile=~/.ssh/known_hosts \
+              -o StrictHostKeyChecking=yes \
+              -o IdentitiesOnly=yes \
+              -o BatchMode=yes \
+              -o ConnectTimeout=10 \
+              "$SSH_USER@$SSH_HOST" \
+              'INBOX=$(mktemp -d) && tar -xzf - -C "$INBOX" && bash "$INBOX/deploy/deploy.sh" "$INBOX"; rc=$?; rm -rf "$INBOX"; exit $rc' \
+              < release.tar.gz

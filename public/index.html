@@ -19,8 +19,9 @@
     </div>
     <div class="topbar-right">
       <div class="live"><span class="dot" id="liveDot"></span><span id="liveText">连接中…</span></div>
+      <button id="settingsBtn" class="btn" title="渠道联动设置"><span class="guard-dot" id="guardDot"></span>设置</button>
       <button id="addBtn" class="btn primary">＋ 添加 Key</button>
-      <button id="refreshBtn" class="btn" title="立即刷新">刷新</button>
+      <button id="refreshBtn" class="btn" title="读取最近一次巡检结果；单卡右上角 ↻ 可实时查询">刷新</button>
       <span class="countdown" id="countdown"></span>
     </div>
   </div>
@@ -135,6 +136,88 @@
       </div>
     </div>
   </div>
+</div>
+
+<!-- new-api channel guard settings -->
+<div class="drawer-mask" id="drawerMask" hidden>
+  <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="drawer-head">
+      <div>
+        <h3 id="drawerTitle">渠道联动</h3>
+        <p class="drawer-sub">额度耗尽时自动禁用 new-api 渠道，三窗口恢复后自动启用</p>
+      </div>
+      <button class="modal-x" id="drawerClose" title="关闭">×</button>
+    </div>
+    <div class="drawer-body">
+      <section class="dsec">
+        <div class="dsec-head"><span>new-api 连接</span><span class="conn" id="guardConn">未配置</span></div>
+        <label class="fld">
+          <span>面板地址</span>
+          <input id="guardBaseUrl" class="input mono" placeholder="https://newapi.example.com" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="fld" style="margin-top:10px">
+          <span>访问令牌（PAT）</span>
+          <div class="keyrow">
+            <input id="guardPat" type="password" class="input mono" placeholder="留空表示不修改" autocomplete="off" spellcheck="false" />
+            <button id="guardPatClear" class="btn tiny" type="button">清除</button>
+          </div>
+          <span class="fhint" id="guardPatState">尚未保存</span>
+        </label>
+        <div class="drow">
+          <button id="guardSaveTest" class="btn primary" type="button">保存并测试</button>
+          <span class="fhint" id="guardTestMsg"></span>
+        </div>
+        <div class="fhint" style="margin-top:8px">在 new-api 面板创建 PAT 时勾选「读取渠道 + 运维渠道」。</div>
+      </section>
+
+      <section class="dsec">
+        <div class="dsec-head"><span>自动策略</span><span class="conn" id="guardPolicyState"></span></div>
+        <div class="switches">
+          <label class="switch"><input type="checkbox" id="guardEnabled" /><span class="switch-track"></span><span>启用联动</span></label>
+          <label class="switch"><input type="checkbox" id="guardAutoRestore" /><span class="switch-track"></span><span>自动恢复</span></label>
+          <label class="switch"><input type="checkbox" id="guardDryRun" /><span class="switch-track"></span><span>演练模式</span></label>
+        </div>
+        <div class="grid-num">
+          <label class="fld"><span>禁用 ≤ %</span><input id="guardDisableAt" type="number" class="input" min="0" max="50" step="0.5" /></label>
+          <label class="fld"><span>恢复 &gt; %</span><input id="guardRestoreAt" type="number" class="input" min="0" max="100" step="0.5" /></label>
+          <label class="fld"><span>连续轮数</span><input id="guardChecks" type="number" class="input" min="1" max="10" step="1" /></label>
+          <label class="fld"><span>冷却（分钟）</span><input id="guardCooldown" type="number" class="input" min="0" max="120" step="1" /></label>
+          <label class="fld"><span>巡检（秒）</span><input id="guardInterval" type="number" class="input" min="15" max="600" step="5" /></label>
+          <label class="fld"><span>页面刷新（秒）</span><input id="pageRefreshSeconds" type="number" class="input" min="15" max="3600" step="5" /></label>
+        </div>
+        <div class="drow">
+          <button id="guardSavePolicy" class="btn" type="button">保存策略</button>
+          <span class="fhint" id="guardPolicyMsg"></span>
+        </div>
+        <div class="fhint" style="margin-top:8px">三窗口中任一剩余 ≤ 禁用阈值即禁用；三窗口都高于恢复阈值并连续满足两轮才恢复。</div>
+        <div class="fhint" style="margin-top:4px">巡检周期 15–600 秒，默认 60 秒；页面关闭也会按此周期运行。</div>
+        <div class="fhint" style="margin-top:4px">页面刷新 15–3600 秒，默认 30 秒；只保存在本浏览器。页面刷新优先读取守卫最近一次巡检结果，不重复请求 OC；单卡右上角 ↻ 才实时查询。</div>
+      </section>
+
+      <section class="dsec">
+        <div class="dsec-head"><span>账户 ↔ 渠道绑定</span><span class="dsec-actions"><button id="guardAdoptAll" class="btn tiny" type="button" title="接管所有外部禁用渠道，额度恢复后自动启用">接管外部禁用</button><button id="guardRefreshChannels" class="btn tiny" type="button">刷新渠道</button></span></div>
+        <div class="bind-list" id="guardBindings"><div class="fhint">正在加载账户…</div></div>
+        <div class="drow">
+          <button id="guardAutomatch" class="btn" type="button">按 Key 自动匹配未绑定账户</button>
+        </div>
+        <div class="warn-inline" id="guardAutomatchWarn" hidden>
+          <div>自动匹配会把完整 API Key 作为查询参数发送到 new-api，可能被 nginx / 访问日志记录。确认继续？</div>
+          <div class="drow">
+            <button id="guardAutomatchYes" class="btn primary tiny" type="button">继续匹配</button>
+            <button id="guardAutomatchNo" class="btn tiny" type="button">取消</button>
+          </div>
+        </div>
+        <div class="fhint" id="guardAutomatchMsg"></div>
+      </section>
+
+      <section class="dsec">
+        <div class="dsec-head"><span>最近动作</span><span class="dsec-actions"><button id="guardCheckNow" class="btn tiny" type="button">立即检查</button><span class="conn" id="guardLastCheck"></span></span></div>
+        <div class="guard-log" id="guardLog"></div>
+      </section>
+
+      <div class="dnote">PAT 只保存在本机服务端 <code>newapi-guard.json</code>，页面只显示掩码；控制台只监听 127.0.0.1。</div>
+    </div>
+  </aside>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
