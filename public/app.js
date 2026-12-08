@@ -166,6 +166,9 @@ function renderAccount(a){
   const h = a.health || {};
   const limit = a.guard && Number.isFinite(Number(a.guard.disableAtPercent)) ? Number(a.guard.disableAtPercent) : quotaLimit();
   const role = a.role === 'overage_fallback' ? '<span class="role-tag overage">超额兜底</span>' : '';
+  const accountDisabled = a.enabled === false || a.kind === 'disabled';
+  const accountState = '<button class="acct-account-state ' + (accountDisabled ? 'off' : 'on') + '" type="button" data-index="' + a.index + '" title="' + (accountDisabled ? '点击启用该账户，恢复额度查询' : '点击停用该账户，停止额度查询') + '">'
+    + (accountDisabled ? '账户停用' : '账户启用') + '</button>';
   let body;
   if (a.kind === 'disabled'){
     body = '<div class="acct-note">此 Key 已停用，未调用远程接口。</div>';
@@ -209,7 +212,7 @@ function renderAccount(a){
     + refreshBtn
     + '<span class="health-tag ' + healthClass(h.state) + '">' + esc(healthLabel(h)) + '</span>'
     + '</div>'
-    + '<div class="acct-meta"><span class="keyhint">' + esc(a.keyHint) + '</span>' + role + '<span class="nm-hint">重命名</span></div>'
+    + '<div class="acct-meta"><span class="keyhint">' + esc(a.keyHint) + '</span>' + role + accountState + '<span class="nm-hint">重命名</span></div>'
     + body
     + renderGuardFooter(a);
   return card;
@@ -391,6 +394,8 @@ cardsEl.addEventListener('click', (e) => {
   if (actionBtn){ e.preventDefault(); e.stopPropagation(); manualChannel(Number(actionBtn.dataset.index), actionBtn.dataset.action, actionBtn); return; }
   const refresh = e.target.closest('.acct-refresh');
   if (refresh){ e.preventDefault(); refreshOne(Number(refresh.dataset.index), refresh); return; }
+  const accountState = e.target.closest('.acct-account-state');
+  if (accountState){ e.preventDefault(); toggleAccount(Number(accountState.dataset.index), accountState); return; }
   const btn = e.target.closest('.nm-btn');
   if (!btn) return;
   beginRename(Number(btn.dataset.index));
@@ -428,6 +433,35 @@ async function manualChannel(index, action, btn){
   } catch (e) {
     toast(verb + '失败：' + e.message, true);
   } finally {
+    if (btn.isConnected){ btn.disabled = false; btn.textContent = old; }
+  }
+}
+
+async function toggleAccount(index, btn){
+  if (!btn || btn.disabled) return;
+  if (state.partial){ toast('正在刷新，稍后再切换账户状态'); return; }
+  const acct = findAccount(index);
+  if (!acct) return;
+  const enable = acct.enabled === false || acct.kind === 'disabled';
+  if (!enable && !window.confirm('停用「' + acct.label + '」后，面板将不再请求该 Key 的额度。确定停用？')) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = enable ? '启用中…' : '停用中…';
+  try {
+    const res = await fetch('/api/accounts', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index: acct.index, keyHint: acct.keyHint, enabled: enable })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    toast((enable ? '已启用' : '已停用') + '账户「' + ((data.account && data.account.label) || acct.label) + '」'
+      + (enable ? '，点「刷新」查询额度' : '，之后刷新不再请求该 Key'));
+    await loadExisting();
+    await loadGuardStatus();
+    await loadSnapshot();
+  } catch (e) {
+    toast((enable ? '启用' : '停用') + '失败：' + e.message, true);
     if (btn.isConnected){ btn.disabled = false; btn.textContent = old; }
   }
 }

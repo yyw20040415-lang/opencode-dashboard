@@ -104,16 +104,26 @@ async function addAccount(input){
 async function renameAccount(input) {
   const index = Number(input && input.index);
   if (!Number.isInteger(index) || index < 0) throw new Error('无效的账户序号');
-  const raw = input.label == null ? '' : input.label;
-  if (typeof raw !== 'string') throw new Error('名称必须是文本');
-  const label = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
+  const hasLabel = Object.prototype.hasOwnProperty.call(input, 'label');
+  const hasEnabled = Object.prototype.hasOwnProperty.call(input, 'enabled');
+  if (!hasLabel && !hasEnabled) throw new Error('没有要修改的内容');
+  let label = null;
+  if (hasLabel) {
+    const raw = input.label == null ? '' : input.label;
+    if (typeof raw !== 'string') throw new Error('名称必须是文本');
+    label = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
+  }
+  if (hasEnabled && typeof input.enabled !== 'boolean') throw new Error('enabled 必须是布尔值');
   return await withLock(() => {
     const data = readAccountsStrict();
     if (index >= data.accounts.length) throw new Error('账户不存在，可能已被其他程序修改，请刷新后重试');
     const account = data.accounts[index];
     if (!account || typeof account.apiKey !== 'string') throw new Error('账户数据异常，已停止写入');
     if (input.keyHint && maskKey(account.apiKey) !== String(input.keyHint)) throw new Error('账户顺序已变化，请刷新后重试');
-    if (label) account.label = label; else delete account.label;
+    if (hasLabel) {
+      if (label) account.label = label; else delete account.label;
+    }
+    if (hasEnabled) account.enabled = input.enabled;
     data.version = 1;
     atomicWrite(ACCOUNTS_FILE, JSON.stringify(data, null, 2) + '\n');
     return { index, label: accountLabel(account, index), role: account.role || 'primary', enabled: account.enabled !== false, keyHint: maskKey(account.apiKey) };

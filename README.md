@@ -99,6 +99,7 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 
 - 顶部「刷新」：强制实时查询所有启用的 Key；已停用的 Key 由服务端直接跳过，不发请求。控制台使用 SSE（`/api/monitor/stream?fresh=1`）逐个返回账户结果，每个账户一完成就立即更新对应卡片和表格行；整轮完成后会顺带做一轮恢复检查，只启用已恢复的绑定渠道。
 - 单卡 ↻：只实时查询该账户，更新后写回共享快照；停用账户不显示该按钮。
+- 账户状态：卡片上的「账户启用 / 账户停用」按钮可直接切换；停用后不再请求该 Key，也不参与渠道恢复。
 - 设置里的「立即检查恢复」：按当前额度快照启用已恢复的渠道，不会禁用任何渠道。
 - 页面不会自动重试；检查失败后点「刷新」重试。首次打开若还没有快照，卡片显示「尚未查询」。
 
@@ -131,7 +132,7 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 - `GET  /api/monitor/account?index=N` 实时查询一个账户的额度与健康状态，并更新共享快照（卡片右上角刷新；停用账户不发请求）
 - `GET  /api/accounts` 账户列表（密钥仅后 4 位）
 - `POST /api/accounts` 添加账户 `{ apiKey, label?, role? }`
-- `PATCH /api/accounts` 重命名账户 `{ index, label, keyHint? }`（`label` 为空则恢复默认名）
+- `PATCH /api/accounts` 重命名账户或切换账户启用状态 `{ index, label?, enabled?, keyHint? }`（`label` 为空则恢复默认名；`enabled:false` 后不再请求该 Key）
 - `DELETE /api/accounts` 删除账户 `{ index, keyHint? }`，同时解除其渠道绑定
 - `GET  /api/guard/status` 恢复配置、连接状态、绑定与最近动作（PAT 只返回掩码）
 - `POST /api/guard/config` 保存地址 / PAT / 开关 / 恢复阈值 / 绑定（PAT 只写不读）
