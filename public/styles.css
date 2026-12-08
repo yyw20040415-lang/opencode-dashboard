@@ -100,7 +100,9 @@ main{position:relative;max-width:var(--w);margin:0 auto;padding:26px 28px 56px}
 .acct-action{flex:none;height:21px;padding:0 8px;border-radius:6px;border:1px solid transparent;background:transparent;font-family:inherit;font-size:10px;font-weight:600;line-height:1;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
 .acct-action.enable{color:#0b7a4d;border-color:#b7e2cc;background:#f4fbf7}
 .acct-action.enable:hover{background:#e9f7f0}
-.acct-action:disabled{opacity:.6;cursor:wait}
+.acct-action.disable{color:#a52a2a;border-color:#eab6b6;background:#fff7f7}
+.acct-action.disable:hover{background:#fdeaea}
+.acct-action:disabled{opacity:.45;cursor:not-allowed}
 .dsec-actions{display:flex;gap:6px;align-items:center;flex:none}
 .acct.noquota .idx,.acct.noquota .keyhint{color:#bb8a8a}
 .acct-head{display:flex;align-items:center;gap:7px;min-width:0}

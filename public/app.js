@@ -124,13 +124,14 @@ function quotaLimit(){
   return Number.isFinite(value) ? value : 1;
 }
 
-function renderGuardBadge(g){
+function renderGuardBadge(g, hasData){
   if (!g || g.bound === false) return '';
   const guardOn = g.enabled !== undefined ? !!g.enabled : !!(guardStatus && guardStatus.enabled);
   const channel = '渠道 #' + g.channelId;
   const status = Number(g.status);
   if (status === 1) return '<div class="acct-guard ok">' + esc(channel) + ' · 正常</div>';
-  if (g.planned && g.planned.action === 'enable' && guardOn){
+  if (g.manualDisabled) return '<div class="acct-guard bad">' + esc(channel) + ' · 手动禁用</div>';
+  if (hasData && g.planned && g.planned.action === 'enable' && guardOn){
     const blocked = g.planned.blocked === 'quota' ? ' · 等待额度恢复'
       : g.planned.blocked === 'no-data' ? ' · 无额度数据'
       : g.planned.blocked === 'autoRestoreOff' ? ' · 自动恢复已关'
@@ -145,16 +146,19 @@ function renderGuardBadge(g){
 
 function renderGuardFooter(a){
   const g = a.guard;
-  // 未绑定渠道不再占用卡片底部；只在绑定时显示恢复状态。
-  if (!g || g.bound === false) return '';
+  // 账号本身停用时不显示渠道操作；绑定渠道的启用/禁用按钮保留，403 也可手动处理。
+  if (!g || g.bound === false || a.kind === 'disabled') return '';
   const channel = '渠道 #' + esc(g.channelId);
-  let badge = renderGuardBadge(g);
+  const hasData = a.kind === 'ok';
+  let badge = renderGuardBadge(g, hasData);
   if (!badge) badge = '<div class="acct-guard ok">' + channel + ' · 正常</div>';
   const statusNum = Number(g.status);
   const known = g.status !== null && g.status !== undefined && Number.isFinite(statusNum);
-  const disabled = known ? (statusNum === 2 || statusNum === 3) : g.phase === 'external';
-  const mk = (action, label, cls, title) => '<button class="acct-action ' + cls + '" type="button" data-index="' + a.index + '" data-action="' + action + '" title="' + esc(title) + '">' + label + '</button>';
-  const actions = disabled ? mk('enable', '启用', 'enable', '立即启用渠道 #' + g.channelId) : '';
+  const isEnabled = known && statusNum === 1;
+  const isDisabled = known && (statusNum === 2 || statusNum === 3);
+  const mk = (action, label, cls, title, off) => '<button class="acct-action ' + cls + '" type="button" data-index="' + a.index + '" data-action="' + action + '" title="' + esc(title) + '"' + (off ? ' disabled' : '') + '>' + label + '</button>';
+  const actions = mk('enable', '启用', 'enable', '启用渠道 #' + g.channelId, isEnabled)
+    + mk('disable', '禁用', 'disable', '禁用渠道 #' + g.channelId, isDisabled);
   return '<div class="acct-foot">' + badge + actions + '</div>';
 }
 
@@ -185,10 +189,13 @@ function renderAccount(a){
     body = '<div class="wins">' + rows + '</div>';
   }
 
-  const cardAlert = a.kind === 'ok' && ['rolling','weekly','monthly'].some((key) => {
+  const guardStatusNum = (a.guard && a.guard.status !== null && a.guard.status !== undefined) ? Number(a.guard.status) : NaN;
+  const channelDisabled = !!(a.guard && a.guard.bound !== false && (guardStatusNum === 2 || guardStatusNum === 3 || a.guard.phase === 'external' || a.guard.manualDisabled));
+  const is403 = Number(a.statusCode) === 403 || (a.kind === 'error' && /403/.test(String(a.error || h.message || '')));
+  const cardAlert = (is403 && channelDisabled) || (a.kind === 'ok' && ['rolling','weekly','monthly'].some((key) => {
     const win = a.usage[key];
     return win.status === 'rate-limited' || (100 - win.percent) <= limit;
-  });
+  }));
   const card = el('article', 'acct acct-' + (h.state || 'disabled') + (cardAlert ? ' noquota' : ''));
   card.dataset.index = a.index;
   card.dataset.enabled = a.kind === 'disabled' || a.enabled === false ? '0' : '1';
@@ -403,21 +410,23 @@ function applySingleRow(row){
 }
 
 async function manualChannel(index, action, btn){
-  if (action !== 'enable'){ toast('已不再提供手动禁用，额度恢复后会自动启用', true); return; }
+  if (action !== 'enable' && action !== 'disable') return;
   if (!btn || btn.disabled) return;
   const acct = findAccount(index);
   const g = acct && acct.guard;
   if (!acct || !g || g.bound === false || !g.channelId){ toast('该账户尚未绑定渠道', true); return; }
+  const verb = action === 'disable' ? '禁用' : '启用';
+  if (action === 'disable' && !window.confirm('确定要手动禁用渠道 #' + g.channelId + '（' + acct.label + '）吗？\n\n手动禁用后会保持禁用，额度恢复也不会自动启用。')) return;
   const old = btn.textContent;
   btn.disabled = true;
   btn.textContent = '处理中…';
   try {
-    const result = await guardPost('/api/guard/action', { fingerprint: acct.fingerprint, action: 'enable' });
-    toast((result && result.changed ? '已' : '已提交：') + '启用渠道 #' + g.channelId);
+    const result = await guardPost('/api/guard/action', { fingerprint: acct.fingerprint, action });
+    toast((result && result.changed ? '已' : '已提交：') + verb + '渠道 #' + g.channelId);
     await loadGuardStatus();
     await loadSnapshot();
   } catch (e) {
-    toast('启用失败：' + e.message, true);
+    toast(verb + '失败：' + e.message, true);
   } finally {
     if (btn.isConnected){ btn.disabled = false; btn.textContent = old; }
   }

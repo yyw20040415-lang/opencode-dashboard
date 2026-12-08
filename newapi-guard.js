@@ -153,6 +153,8 @@ function normalizeChannelState(raw, fingerprint) {
     phase,
     armed: src.armed !== false,
     confirmed: src.confirmed === true,
+    adopted: src.adopted === true,
+    manualDisabled: src.manualDisabled === true,
     restoreStreak: Number(src.restoreStreak) || 0,
     lastActionAt: Number(src.lastActionAt) || 0,
     lastAction: typeof src.lastAction === 'string' ? src.lastAction : '',
@@ -189,6 +191,7 @@ function defaultChannelState(fingerprint) {
     armed: true,
     confirmed: false,
     adopted: false,
+    manualDisabled: false,
     restoreStreak: 0,
     lastActionAt: 0,
     lastAction: '',
@@ -690,6 +693,7 @@ function createGuard(options) {
         phase: channelState ? channelState.phase : 'active',
         armed: channelState ? channelState.armed !== false : true,
         adopted: !!(channelState && channelState.adopted),
+        manualDisabled: !!(channelState && channelState.manualDisabled),
         planned: channelState ? channelState.planned : null,
         reason: channelState ? channelState.reason : null,
         remaining: channelState ? channelState.remaining : null,
@@ -798,6 +802,7 @@ function createGuard(options) {
 
         if (status === 1) {
           channelState.phase = 'active';
+          channelState.manualDisabled = false;
           channelState.restoreStreak = 0;
           channelState.planned = null;
           channelState.updatedAt = Date.now();
@@ -810,6 +815,13 @@ function createGuard(options) {
           continue;
         }
         channelState.phase = 'external';
+
+        // 手动禁用过的渠道保持禁用，等用户自己点「启用」。
+        if (channelState.manualDisabled) {
+          channelState.planned = null;
+          channelState.updatedAt = Date.now();
+          continue;
+        }
 
         // 只做“恢复后启用”，任何情况下都不主动禁用渠道。
         if (!remaining) {
@@ -846,6 +858,7 @@ function createGuard(options) {
           const changed = await performStatus(channel, 1);
           if (changed) {
             channelState.phase = 'active';
+            channelState.manualDisabled = false;
             channelState.restoreStreak = 0;
             channelState.lastActionAt = Date.now();
             channelState.lastAction = 'enable';
@@ -884,26 +897,39 @@ function createGuard(options) {
   }
 
   async function manualAction(fingerprint, action) {
-    if (action !== 'enable') throw new GuardError('只支持手动启用渠道');
+    if (action !== 'disable' && action !== 'enable') throw new GuardError('只支持手动启用或禁用渠道');
     const binding = config.bindings[fingerprint];
     if (!binding) throw new GuardError('该账户尚未绑定渠道');
     const channels = await getChannels(true);
     const channel = channels.find((item) => item.id === binding.channelId);
     if (!channel) throw new GuardError('渠道不存在，请刷新渠道列表');
     const channelState = state.channels[channel.id] || (state.channels[channel.id] = defaultChannelState(fingerprint));
-    const changed = await performStatus(channel, 1);
-    channelState.phase = 'active';
-    channelState.armed = true;
-    channelState.confirmed = false;
-    channelState.adopted = false;
+    const target = action === 'disable' ? 2 : 1;
+    const changed = await performStatus(channel, target);
     channelState.lastActionAt = Date.now();
-    channelState.lastAction = 'enable';
-    channelState.reason = null;
+    channelState.lastAction = action;
     channelState.restoreStreak = 0;
     channelState.planned = null;
     channelState.retryAt = 0;
     channelState.updatedAt = Date.now();
-    record('manual-enable', channel, { fingerprint, label: binding.label, message: changed ? '' : '接口返回未变更' });
+    if (action === 'disable') {
+      channelState.phase = 'external';
+      channelState.armed = false;
+      channelState.confirmed = false;
+      channelState.adopted = false;
+      channelState.manualDisabled = true;
+      channelState.reason = null;
+      channelState.remaining = null;
+      channelState.resetsAt = null;
+    } else {
+      channelState.phase = 'active';
+      channelState.armed = true;
+      channelState.confirmed = false;
+      channelState.adopted = false;
+      channelState.manualDisabled = false;
+      channelState.reason = null;
+    }
+    record(action === 'disable' ? 'manual-disable' : 'manual-enable', channel, { fingerprint, label: binding.label, message: changed ? '' : '接口返回未变更' });
     saveState(true);
     return { channel, changed };
   }
