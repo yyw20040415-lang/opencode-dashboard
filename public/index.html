@@ -18,12 +18,11 @@
       </div>
     </div>
     <div class="topbar-right">
-      <div class="live"><span class="dot" id="liveDot"></span><span id="liveText">连接中…</span></div>
-      <button id="settingsBtn" class="btn" title="渠道联动设置"><span class="guard-dot" id="guardDot"></span>设置</button>
+      <div class="live"><span class="dot" id="liveDot"></span><span id="liveText">等待手动刷新</span></div>
+      <button id="settingsBtn" class="btn" title="渠道恢复设置"><span class="guard-dot" id="guardDot"></span>设置</button>
       <button id="logoutBtn" class="btn" title="退出登录" hidden>退出</button>
       <button id="addBtn" class="btn primary">＋ 添加 Key</button>
-      <button id="refreshBtn" class="btn" title="读取最近一次巡检结果；单卡右上角 ↻ 可实时查询">刷新</button>
-      <span class="countdown" id="countdown"></span>
+      <button id="refreshBtn" class="btn" title="手动刷新：实时查询所有启用的 Key；已停用的 Key 不会请求接口">刷新</button>
     </div>
   </div>
 </header>
@@ -49,7 +48,7 @@
       <div class="agg"><div class="k"><span>本周窗口</span></div><div class="v loading">--</div><div class="bar"><i></i></div></div>
       <div class="agg"><div class="k"><span>本月窗口</span></div><div class="v loading">--</div><div class="bar"><i></i></div></div>
     </div>
-    <div class="accounts" id="accountCards"><div class="empty">正在读取远程额度…</div></div>
+    <div class="accounts" id="accountCards"><div class="empty">尚未查询，点击右上角「刷新」读取远程额度。</div></div>
   </section>
 
   <section class="section">
@@ -69,12 +68,12 @@
         </thead>
         <tbody id="monitorBody"></tbody>
       </table>
-      <div class="empty" id="monitorEmpty">正在检查远程状态…</div>
+      <div class="empty" id="monitorEmpty">尚未查询，点击右上角「刷新」查看远程状态。</div>
     </div>
   </section>
 
   <footer class="foot">
-    <span>每个 Key 均直接请求 <code>opencode.ai/zen/go/v1/usage</code>，不读取本机会话或本机数据库</span>
+    <span>手动刷新时，启用的 Key 直接请求 <code>opencode.ai/zen/go/v1/usage</code>；停用的 Key 不发请求。不读取本机会话或本机数据库</span>
     <span>异常状态：无效 Key / 订阅权限 / 远程限流 / 额度临界 / 网络故障</span>
     <span id="paths"></span>
   </footer>
@@ -139,13 +138,13 @@
   </div>
 </div>
 
-<!-- new-api channel guard settings -->
+<!-- new-api channel recovery settings -->
 <div class="drawer-mask" id="drawerMask" hidden>
   <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
     <div class="drawer-head">
       <div>
-        <h3 id="drawerTitle">渠道联动</h3>
-        <p class="drawer-sub">额度耗尽时自动禁用 new-api 渠道，三窗口恢复后自动启用</p>
+        <h3 id="drawerTitle">渠道恢复</h3>
+        <p class="drawer-sub">手动刷新时，已绑定渠道的额度恢复后自动启用；不会自动禁用渠道</p>
       </div>
       <button class="modal-x" id="drawerClose" title="关闭">×</button>
     </div>
@@ -172,31 +171,28 @@
       </section>
 
       <section class="dsec">
-        <div class="dsec-head"><span>自动策略</span><span class="conn" id="guardPolicyState"></span></div>
+        <div class="dsec-head"><span>恢复策略</span><span class="conn" id="guardPolicyState"></span></div>
         <div class="switches">
-          <label class="switch"><input type="checkbox" id="guardEnabled" /><span class="switch-track"></span><span>启用联动</span></label>
-          <label class="switch"><input type="checkbox" id="guardAutoRestore" /><span class="switch-track"></span><span>自动恢复</span></label>
+          <label class="switch"><input type="checkbox" id="guardEnabled" /><span class="switch-track"></span><span>启用恢复</span></label>
+          <label class="switch"><input type="checkbox" id="guardAutoRestore" /><span class="switch-track"></span><span>恢复后启用</span></label>
           <label class="switch"><input type="checkbox" id="guardDryRun" /><span class="switch-track"></span><span>演练模式</span></label>
         </div>
         <div class="grid-num">
-          <label class="fld"><span>禁用 ≤ %</span><input id="guardDisableAt" type="number" class="input" min="0" max="50" step="0.5" /></label>
           <label class="fld"><span>恢复 &gt; %</span><input id="guardRestoreAt" type="number" class="input" min="0" max="100" step="0.5" /></label>
           <label class="fld"><span>连续轮数</span><input id="guardChecks" type="number" class="input" min="1" max="10" step="1" /></label>
           <label class="fld"><span>冷却（分钟）</span><input id="guardCooldown" type="number" class="input" min="0" max="120" step="1" /></label>
-          <label class="fld"><span>巡检（秒）</span><input id="guardInterval" type="number" class="input" min="15" max="600" step="5" /></label>
-          <label class="fld"><span>页面刷新（秒）</span><input id="pageRefreshSeconds" type="number" class="input" min="15" max="3600" step="5" /></label>
         </div>
         <div class="drow">
           <button id="guardSavePolicy" class="btn" type="button">保存策略</button>
           <span class="fhint" id="guardPolicyMsg"></span>
         </div>
-        <div class="fhint" style="margin-top:8px">三窗口中任一剩余 ≤ 禁用阈值即禁用；三窗口都高于恢复阈值并连续满足两轮才恢复。</div>
-        <div class="fhint" style="margin-top:4px">巡检周期 15–600 秒，默认 60 秒；页面关闭也会按此周期运行。</div>
-        <div class="fhint" style="margin-top:4px">页面刷新 15–3600 秒，默认 30 秒；只保存在本浏览器。页面刷新优先读取守卫最近一次巡检结果，不重复请求 OC；单卡右上角 ↻ 才实时查询。</div>
+        <div class="fhint" style="margin-top:8px">三个窗口都高于恢复阈值，并连续满足设定轮数后，自动启用对应渠道；额度耗尽不会自动禁用。</div>
+        <div class="fhint" style="margin-top:4px">手动模式：页面不会自动刷新，守卫也不会在后台定时巡检；点顶部「刷新」实时查询启用的 Key，并顺带检查一次恢复。</div>
+        <div class="fhint" style="margin-top:4px">「立即检查恢复」可单独触发一轮恢复检查，每点一次算一轮。</div>
       </section>
 
       <section class="dsec">
-        <div class="dsec-head"><span>账户 ↔ 渠道绑定</span><span class="dsec-actions"><button id="guardAdoptAll" class="btn tiny" type="button" title="接管所有外部禁用渠道，额度恢复后自动启用">接管外部禁用</button><button id="guardRefreshChannels" class="btn tiny" type="button">刷新渠道</button><button id="guardUnbindAll" class="btn tiny danger" type="button" title="解除所有账户的渠道绑定">一键解绑</button></span></div>
+        <div class="dsec-head"><span>账户 ↔ 渠道绑定</span><span class="dsec-actions"><button id="guardRefreshChannels" class="btn tiny" type="button">刷新渠道</button><button id="guardUnbindAll" class="btn tiny danger" type="button" title="解除所有账户的渠道绑定">一键解绑</button></span></div>
         <div class="bind-list" id="guardBindings"><div class="fhint">正在加载账户…</div></div>
         <div class="drow">
           <button id="guardAutomatch" class="btn" type="button">按 Key 自动匹配未绑定账户</button>
@@ -212,7 +208,7 @@
       </section>
 
       <section class="dsec">
-        <div class="dsec-head"><span>最近动作</span><span class="dsec-actions"><button id="guardCheckNow" class="btn tiny" type="button">立即检查</button><span class="conn" id="guardLastCheck"></span></span></div>
+        <div class="dsec-head"><span>最近动作</span><span class="dsec-actions"><button id="guardCheckNow" class="btn tiny" type="button">立即检查恢复</button><span class="conn" id="guardLastCheck"></span></span></div>
         <div class="guard-log" id="guardLog"></div>
       </section>
 

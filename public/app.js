@@ -21,13 +21,7 @@
     });
   };
 })();
-const DEFAULT_REFRESH_SECONDS = 30;
-const REFRESH_STORAGE_KEY = 'opencode-dashboard-refresh-seconds';
-let refreshSeconds = DEFAULT_REFRESH_SECONDS;
-try {
-  const saved = Number(localStorage.getItem(REFRESH_STORAGE_KEY));
-  if (Number.isFinite(saved) && saved >= 15 && saved <= 3600) refreshSeconds = Math.round(saved);
-} catch (e) {}
+// 手动刷新模式：页面不自动轮询；只有点击「刷新」或单卡 ↻ 才会请求远程接口。
 let state = { usage: null, partial: null };
 let guardStatus = null;
 let guardChannels = [];
@@ -83,7 +77,7 @@ function toast(message, isError){
 const WINDOW_DEFS = [['rolling', '5 小时', '5 小时窗口'], ['weekly', '本周', '本周窗口'], ['monthly', '本月', '本月窗口']];
 
 function computeAggregate(rows, total){
-  const agg = { rolling: 0, weekly: 0, monthly: 0, okAccounts: 0, totalAccounts: total, health: { healthy: 0, warning: 0, critical: 0, error: 0, disabled: 0 } };
+  const agg = { rolling: 0, weekly: 0, monthly: 0, okAccounts: 0, totalAccounts: total, health: { healthy: 0, warning: 0, critical: 0, error: 0, disabled: 0, unknown: 0 } };
   for (const row of rows){
     if (!row) continue;
     if (row.health && Object.prototype.hasOwnProperty.call(agg.health, row.health.state)) agg.health[row.health.state] += 1;
@@ -114,6 +108,7 @@ function renderHealthCards(health){
     ['异常', health.error || 0, 'Key、订阅权限或网络检查失败', 'bad'],
     ['停用', health.disabled || 0, '主动跳过远程检查', 'off']
   ];
+  if (health.unknown) defs.splice(4, 0, ['待刷新', health.unknown, '尚未查询，点击「刷新」读取远程额度', 'off']);
   const wrap = $('#healthCards'); wrap.innerHTML = '';
   for (const [label, value, note, cls] of defs){
     const node = el('div', 'stat health-stat ' + cls, '<div class="k">' + label + '</div><div class="v">' + value + '</div>');
@@ -130,45 +125,39 @@ function quotaLimit(){
 }
 
 function renderGuardBadge(g){
-  if (!g) return '';
+  if (!g || g.bound === false) return '';
   const guardOn = g.enabled !== undefined ? !!g.enabled : !!(guardStatus && guardStatus.enabled);
   const channel = '渠道 #' + g.channelId;
-  if (g.bound === false) return guardOn ? '<div class="acct-guard warn">未绑定渠道</div>' : '';
-  if (g.phase === 'disabled_by_guard'){
-    const reason = Array.isArray(g.reason) && g.reason.length ? ' · ' + g.reason.map(windowName).join('/') + ' 用完' : '';
-    return '<div class="acct-guard bad" title="守卫已禁用该渠道">' + esc(channel) + ' · 已禁用' + esc(reason) + '</div>';
-  }
-  if (g.planned && g.planned.action && guardOn){
-    const action = g.planned.action === 'disable' ? '将禁用' : '将恢复';
-    const blocked = g.planned.blocked === 'cooldown' ? ' · 冷却中'
+  const status = Number(g.status);
+  if (status === 1) return '<div class="acct-guard ok">' + esc(channel) + ' · 正常</div>';
+  if (g.planned && g.planned.action === 'enable' && guardOn){
+    const blocked = g.planned.blocked === 'quota' ? ' · 等待额度恢复'
+      : g.planned.blocked === 'no-data' ? ' · 无额度数据'
       : g.planned.blocked === 'streak' ? ' · 等待下一轮'
       : g.planned.blocked === 'autoRestoreOff' ? ' · 自动恢复已关'
-      : g.planned.blocked === 'retry' ? ' · 等待重试' : '';
-    return '<div class="acct-guard warn">' + esc(channel) + ' · ' + action + esc(blocked) + '</div>';
+      : g.planned.blocked === 'cooldown' ? ' · 冷却中'
+      : g.planned.blocked === 'retry' ? ' · 等待重试'
+      : g.planned.blocked === 'unchanged' ? ' · 启用未生效'
+      : g.dryRun ? ' · 演练' : '';
+    return '<div class="acct-guard warn">' + esc(channel) + ' · 将恢复' + esc(blocked) + '</div>';
   }
-  if (g.phase === 'manual_override') return '<div class="acct-guard warn">' + esc(channel) + ' · 人工接管</div>';
-  if (g.phase === 'external') return '<div class="acct-guard">' + esc(channel) + ' · 外部禁用</div>';
-  return '';
+  if (status === 2 || status === 3) return '<div class="acct-guard bad">' + esc(channel) + ' · 已禁用</div>';
+  if (g.phase === 'external' || g.phase === 'disabled_by_guard') return '<div class="acct-guard bad">' + esc(channel) + ' · 已禁用</div>';
+  return '<div class="acct-guard">' + esc(channel) + ' · 待检查</div>';
 }
 
 function renderGuardFooter(a){
   const g = a.guard;
-  if (!g) return '';
-  if (g.bound === false) return '<div class="acct-foot"><div class="acct-guard warn">未绑定渠道</div></div>';
+  // 未绑定渠道不再占用卡片底部；只在绑定时显示恢复状态。
+  if (!g || g.bound === false) return '';
   const channel = '渠道 #' + esc(g.channelId);
   let badge = renderGuardBadge(g);
   if (!badge) badge = '<div class="acct-guard ok">' + channel + ' · 正常</div>';
-  const status = Number(g.status);
-  const disabled = status === 2 || status === 3 || (!Number.isFinite(status) && (g.phase === 'disabled_by_guard' || g.phase === 'external'));
+  const statusNum = Number(g.status);
+  const known = g.status !== null && g.status !== undefined && Number.isFinite(statusNum);
+  const disabled = known ? (statusNum === 2 || statusNum === 3) : g.phase === 'external';
   const mk = (action, label, cls, title) => '<button class="acct-action ' + cls + '" type="button" data-index="' + a.index + '" data-action="' + action + '" title="' + esc(title) + '">' + label + '</button>';
-  let actions = '';
-  if (!disabled){
-    actions = mk('disable', '禁用', 'disable', '手动禁用渠道 #' + g.channelId);
-  } else {
-    actions = mk('enable', '启用', 'enable', '立即启用渠道 #' + g.channelId);
-    if (g.adopted) actions += mk('release', '放弃接管', 'release', '放弃接管，保持禁用');
-    else if (status === 2 && g.phase === 'external') actions += mk('adopt', '接管', 'adopt', '接管外部禁用，额度恢复后自动启用');
-  }
+  const actions = disabled ? mk('enable', '启用', 'enable', '立即启用渠道 #' + g.channelId) : '';
   return '<div class="acct-foot">' + badge + actions + '</div>';
 }
 
@@ -179,6 +168,8 @@ function renderAccount(a){
   let body;
   if (a.kind === 'disabled'){
     body = '<div class="acct-note">此 Key 已停用，未调用远程接口。</div>';
+  } else if (a.kind === 'pending'){
+    body = '<div class="acct-note">尚未查询，点击「刷新」读取远程额度。</div>';
   } else if (a.kind === 'error'){
     body = '<div class="acct-note badge-err">' + esc(h.message || a.error || '远程检查失败') + '</div>';
   } else {
@@ -197,23 +188,24 @@ function renderAccount(a){
     body = '<div class="wins">' + rows + '</div>';
   }
 
-  const external = !!(a.guard && a.guard.phase === 'external');
-  const adopted = !!(a.guard && a.guard.adopted);
-  const cardAlert = external || adopted || (a.kind === 'ok' && ['rolling','weekly','monthly'].some((key) => {
+  const cardAlert = a.kind === 'ok' && ['rolling','weekly','monthly'].some((key) => {
     const win = a.usage[key];
     return win.status === 'rate-limited' || (100 - win.percent) <= limit;
-  }));
+  });
   const card = el('article', 'acct acct-' + (h.state || 'disabled') + (cardAlert ? ' noquota' : ''));
   card.dataset.index = a.index;
+  card.dataset.enabled = a.kind === 'disabled' || a.enabled === false ? '0' : '1';
+  const refreshBtn = a.kind === 'disabled' ? ''
+    : '<button class="acct-refresh" type="button" data-index="' + a.index + '" title="单独刷新此账户（只查这一个 Key）" aria-label="单独刷新 ' + esc(a.label) + '">'
+      + '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 6.2A5.4 5.4 0 1 0 13.6 9.4"/><path d="M13.4 2.8v3.6H9.8"/></svg>'
+      + '</button>';
   card.innerHTML = '<div class="acct-head">'
     + '<span class="idx">' + pad2(a.index + 1) + '</span>'
     + '<div class="nm-wrap"><button class="nm-btn" type="button" data-index="' + a.index + '" title="重命名" aria-label="重命名 ' + esc(a.label) + '">' + esc(a.label) + '</button></div>'
-    + '<button class="acct-refresh" type="button" data-index="' + a.index + '" title="单独刷新此账户" aria-label="单独刷新 ' + esc(a.label) + '">'
-    + '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 6.2A5.4 5.4 0 1 0 13.6 9.4"/><path d="M13.4 2.8v3.6H9.8"/></svg>'
-    + '</button>'
+    + refreshBtn
     + '<span class="health-tag ' + healthClass(h.state) + '">' + esc(healthLabel(h)) + '</span>'
     + '</div>'
-    + '<div class="acct-meta"><span class="keyhint">' + esc(a.keyHint) + '</span>' + role + (adopted ? '<span class="adopt-tag" title="守卫已接管，额度恢复后自动启用">已接管</span>' : '') + '<span class="nm-hint">重命名</span></div>'
+    + '<div class="acct-meta"><span class="keyhint">' + esc(a.keyHint) + '</span>' + role + '<span class="nm-hint">重命名</span></div>'
     + body
     + renderGuardFooter(a);
   return card;
@@ -222,24 +214,25 @@ function renderAccount(a){
 function monitorRow(a){
   const h = a.health || {};
   const statusCode = a.statusCode == null ? '-' : String(a.statusCode);
+  const latency = (a.kind === 'disabled' || a.kind === 'pending' || a.latencyMs == null) ? '-' : fmtLatency(a.latencyMs);
   const tr = document.createElement('tr');
   tr.dataset.index = a.index;
   tr.innerHTML = '<td class="t-sess"><div class="tt"><span>' + esc(a.label) + '</span><span class="pp">' + esc(a.keyHint) + '</span></div></td>'
     + '<td><span class="health-tag ' + healthClass(h.state) + '">' + esc(healthLabel(h)) + '</span></td>'
     + '<td class="monitor-message">' + esc(h.message || '-') + '</td>'
-    + '<td class="num tok">' + esc(fmtLatency(a.latencyMs)) + '</td>'
+    + '<td class="num tok">' + esc(latency) + '</td>'
     + '<td>' + esc(statusCode) + '</td>';
   return tr;
 }
 
 function renderMonitor(accounts, health, fetchedAt){
   renderHealthCards(health);
-  $('#monitorMeta').textContent = '本轮远程检查：' + fmtChecked(fetchedAt);
+  $('#monitorMeta').textContent = fetchedAt ? ('上次远程检查：' + fmtChecked(fetchedAt)) : '尚未查询，点击「刷新」开始';
   const body = $('#monitorBody'); body.innerHTML = '';
   const empty = $('#monitorEmpty');
   if (!accounts.length){
     empty.hidden = false;
-    empty.textContent = '添加 Key 后，会显示每个 Key 的远程检查结果。';
+    empty.textContent = '添加 Key 后，点击「刷新」查看每个 Key 的远程检查结果。';
     tableSignature = '';
     return;
   }
@@ -247,40 +240,47 @@ function renderMonitor(accounts, health, fetchedAt){
   const frag = document.createDocumentFragment();
   for (const a of accounts) frag.appendChild(monitorRow(a));
   body.appendChild(frag);
-  tableSignature = accounts.map((a) => a.index + ':' + a.fingerprint).join('|');
+  tableSignature = accounts.map((a) => a.index + ':' + a.fingerprint + ':' + (a.kind === 'disabled' || a.enabled === false ? '0' : '1')).join('|');
 }
 
 function placeholderCard(meta){
   const role = meta.role === 'overage_fallback' ? '<span class="role-tag overage">超额兜底</span>' : '';
-  const card = el('article', 'acct acct-loading');
+  const disabled = meta.enabled === false;
+  const card = el('article', 'acct ' + (disabled ? 'acct-disabled' : 'acct-loading'));
   card.dataset.index = meta.index;
+  card.dataset.enabled = disabled ? '0' : '1';
   card.innerHTML = '<div class="acct-head">'
     + '<span class="idx">' + pad2(meta.index + 1) + '</span>'
     + '<div class="nm-wrap"><span class="nm-static" title="' + esc(meta.label) + '">' + esc(meta.label) + '</span></div>'
-    + '<span class="health-tag off">检查中</span>'
+    + '<span class="health-tag off">' + (disabled ? '已停用' : '检查中') + '</span>'
     + '</div>'
     + '<div class="acct-meta"><span class="keyhint">' + esc(meta.keyHint) + '</span>' + role + '</div>'
-    + '<div class="acct-note">正在读取远程额度…</div>';
+    + '<div class="acct-note">' + (disabled ? '此 Key 已停用，未调用远程接口。' : '正在读取远程额度…') + '</div>';
   return card;
 }
 
 function placeholderRow(meta){
+  const disabled = meta.enabled === false;
   const tr = document.createElement('tr');
   tr.dataset.index = meta.index;
   tr.dataset.loading = '1';
   tr.innerHTML = '<td class="t-sess"><div class="tt"><span>' + esc(meta.label) + '</span><span class="pp">' + esc(meta.keyHint) + '</span></div></td>'
-    + '<td><span class="health-tag off">检查中</span></td>'
-    + '<td class="monitor-message">正在读取远程额度…</td>'
+    + '<td><span class="health-tag off">' + (disabled ? '已停用' : '检查中') + '</span></td>'
+    + '<td class="monitor-message">' + (disabled ? '此 Key 已停用，未调用远程接口。' : '正在读取远程额度…') + '</td>'
     + '<td class="num tok">-</td><td>-</td>';
   return tr;
 }
 
+function accountSig(meta){
+  return meta.map((m) => m.index + ':' + m.fingerprint + ':' + (m.enabled === false ? '0' : '1')).join('|');
+}
+
 function ensureCards(meta){
   const wrap = $('#accountCards');
-  const sig = meta.map((m) => m.index + ':' + m.fingerprint).join('|');
+  const sig = accountSig(meta);
   if (!meta.length){
     wrap.innerHTML = '';
-    wrap.appendChild(el('div', 'empty', '尚未配置 Go API Key。添加后，面板会对每个 Key 独立进行远程额度与健康检查。'));
+    wrap.appendChild(el('div', 'empty', '尚未配置 Go API Key。添加后点击「刷新」执行远程检查。'));
     cardSignature = '';
     return;
   }
@@ -296,12 +296,12 @@ function ensureTable(meta){
   if (!meta.length){
     body.innerHTML = '';
     empty.hidden = false;
-    empty.textContent = '添加 Key 后，会显示每个 Key 的远程检查结果。';
+    empty.textContent = '添加 Key 后，点击「刷新」查看每个 Key 的远程检查结果。';
     tableSignature = '';
     return;
   }
   empty.hidden = true;
-  const sig = meta.map((m) => m.index + ':' + m.fingerprint).join('|');
+  const sig = accountSig(meta);
   if (tableSignature === sig && body.querySelectorAll('tr').length === meta.length) return;
   body.innerHTML = '';
   for (const m of meta) body.appendChild(placeholderRow(m));
@@ -337,7 +337,7 @@ function startStream(payload){
   state.partial = { startedAt: payload.startedAt || Date.now(), total, meta, rows: new Array(total), received: 0 };
   ensureCards(meta);
   ensureTable(meta);
-  document.querySelectorAll('#accountCards .acct:not(.acct-loading)').forEach((node) => node.classList.add('checking'));
+  document.querySelectorAll('#accountCards .acct:not(.acct-loading)[data-enabled="1"]').forEach((node) => node.classList.add('checking'));
   $('#quotaMeta').textContent = total ? ('正在检查 0/' + total + ' …') : '';
   $('#monitorMeta').textContent = total ? '正在检查…' : '';
 }
@@ -364,7 +364,7 @@ function finishStream(payload){
   state.usage = usage;
   for (const row of accounts){
     const card = document.querySelector('.acct[data-index="' + row.index + '"]');
-    if (!card || card.classList.contains('acct-loading')) replaceCard(row);
+    if (!card || card.classList.contains('acct-loading') || card.classList.contains('acct-disabled')) replaceCard(row);
     const tr = document.querySelector('#monitorBody tr[data-index="' + row.index + '"]');
     if (!tr || tr.dataset.loading === '1') replaceRow(row);
   }
@@ -406,28 +406,21 @@ function applySingleRow(row){
 }
 
 async function manualChannel(index, action, btn){
+  if (action !== 'enable'){ toast('已不再提供手动禁用，额度恢复后会自动启用', true); return; }
   if (!btn || btn.disabled) return;
   const acct = findAccount(index);
   const g = acct && acct.guard;
   if (!acct || !g || g.bound === false || !g.channelId){ toast('该账户尚未绑定渠道', true); return; }
-  const verbs = { disable: '禁用', enable: '启用', adopt: '接管', release: '放弃接管' };
-  const verb = verbs[action] || action;
-  if (action === 'disable' && !window.confirm('确定要手动禁用渠道 #' + g.channelId + '（' + acct.label + '）吗？')) return;
   const old = btn.textContent;
   btn.disabled = true;
   btn.textContent = '处理中…';
   try {
-    let result;
-    if (action === 'adopt') result = await guardPost('/api/guard/adopt', { fingerprint: acct.fingerprint });
-    else if (action === 'release') result = await guardPost('/api/guard/release', { fingerprint: acct.fingerprint });
-    else result = await guardPost('/api/guard/action', { fingerprint: acct.fingerprint, action });
-    if (action === 'adopt') toast('已接管渠道 #' + g.channelId + '，额度恢复后自动启用');
-    else if (action === 'release') toast('已放弃接管渠道 #' + g.channelId + '，保持禁用');
-    else toast((result && result.changed ? '已' : '已提交：') + verb + '渠道 #' + g.channelId);
+    const result = await guardPost('/api/guard/action', { fingerprint: acct.fingerprint, action: 'enable' });
+    toast((result && result.changed ? '已' : '已提交：') + '启用渠道 #' + g.channelId);
     await loadGuardStatus();
-    await refreshAll();
+    await loadSnapshot();
   } catch (e) {
-    toast(verb + '失败：' + e.message, true);
+    toast('启用失败：' + e.message, true);
   } finally {
     if (btn.isConnected){ btn.disabled = false; btn.textContent = old; }
   }
@@ -435,6 +428,8 @@ async function manualChannel(index, action, btn){
 
 async function refreshOne(index, btn){
   if (state.partial){ toast('正在整轮检查，稍后再单独刷新'); return; }
+  const acct = findAccount(index);
+  if (acct && (acct.enabled === false || acct.kind === 'disabled')){ toast('该账户已停用，不会请求远程接口'); return; }
   if (!btn || btn.disabled) return;
   btn.disabled = true;
   btn.classList.add('spinning');
@@ -544,8 +539,9 @@ function parseSse(raw){
   try { return { event, data: JSON.parse(data) }; } catch (e) { return null; }
 }
 
-async function loadUsage(signal, seq){
-  const res = await fetch('/api/monitor/stream', { cache: 'no-store', signal });
+async function loadUsage(signal, seq, fresh){
+  const url = '/api/monitor/stream' + (fresh ? '?fresh=1' : '');
+  const res = await fetch(url, { cache: 'no-store', signal });
   if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -578,32 +574,68 @@ async function loadHealth(){
     $('#paths').textContent = '账户文件：' + h.accountsFile + ' · 数据来源：远程 OpenCode 额度接口';
   } catch (e) {}
 }
-let countdownTimer = null, refreshTimer = null, remain = refreshSeconds;
-function startCountdown(){
-  clearInterval(countdownTimer);
-  remain = refreshSeconds;
-  $('#countdown').textContent = remain + 's';
-  countdownTimer = setInterval(() => {
-    remain -= 1;
-    if (remain <= 0) remain = refreshSeconds;
-    $('#countdown').textContent = remain + 's';
-  }, 1000);
-}
-function scheduleRefreshTimer(){
-  if (refreshTimer) clearInterval(refreshTimer);
-  refreshTimer = setInterval(refreshAll, refreshSeconds * 1000);
-}
-function applyRefreshSeconds(seconds, persist){
-  const n = Math.round(Number(seconds));
-  if (!Number.isFinite(n) || n < 15 || n > 3600) return false;
-  refreshSeconds = n;
-  if (persist !== false){
-    try { localStorage.setItem(REFRESH_STORAGE_KEY, String(n)); } catch (e) {}
+function renderSnapshot(accounts, aggregate, fetchedAt){
+  const agg = aggregate || computeAggregate(accounts, accounts.length);
+  state.partial = null;
+  state.usage = { fetchedAt: fetchedAt || 0, accounts, aggregate: agg };
+  const wrap = $('#accountCards');
+  wrap.innerHTML = '';
+  if (!accounts.length){
+    wrap.appendChild(el('div', 'empty', '尚未配置 Go API Key。添加后点击「刷新」执行远程检查。'));
+    cardSignature = '';
+    $('#quotaMeta').textContent = '';
+  } else {
+    for (const row of accounts) wrap.appendChild(renderAccount(row));
+    cardSignature = accountSig(accounts);
+    $('#quotaMeta').textContent = fetchedAt
+      ? (accounts.length + ' 个 Key，上次更新于 ' + new Date(fetchedAt).toLocaleTimeString('zh-CN'))
+      : (accounts.length + ' 个 Key · 尚未查询');
   }
-  scheduleRefreshTimer();
-  startCountdown();
-  return true;
+  renderAggCards(agg);
+  renderMonitor(accounts, agg.health, fetchedAt || 0);
+  const dot = $('#liveDot'), text = $('#liveText');
+  if (fetchedAt){
+    dot.className = 'dot on';
+    text.textContent = '上次更新 ' + new Date(fetchedAt).toLocaleTimeString('zh-CN');
+  } else {
+    dot.className = 'dot';
+    text.textContent = '等待手动刷新';
+  }
 }
+
+// 只读服务端上次快照：不触发任何远程请求；新账户先显示「尚未查询」。
+async function loadSnapshot(){
+  if (state.partial) return null; // 正在手动刷新时，别用旧快照覆盖进度
+  try {
+    const res = await fetch('/api/monitor/cache', { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    if (state.partial) return null;
+    renderSnapshot(data.accounts || [], data.aggregate || null, data.fetchedAt || 0);
+    return data;
+  } catch (e) {
+    console.error('snapshot', e);
+    return null;
+  }
+}
+
+// 手动刷新后：只对已绑定且额度恢复的渠道做一轮“启用”检查，不会禁用任何渠道。
+async function runRecoveryAfterRefresh(){
+  if (!guardStatus || !guardStatus.configured || !guardStatus.enabled) return;
+  if (!((guardStatus.bindings || []).length)) return;
+  try {
+    const data = await guardPost('/api/guard/check', {});
+    const result = data.result || {};
+    if (result.skipped) return;
+    if (result.actions > 0) toast('已恢复启用 ' + result.actions + ' 个渠道');
+    await loadGuardStatus();
+    await loadSnapshot();
+  } catch (e) {
+    console.error('recovery', e);
+  }
+}
+
+// 手动刷新：强制实时查询启用的 Key；停用的 Key 由服务端直接跳过，不发请求。
 async function refreshAll(){
   const seq = ++refreshSeq;
   if (activeController) activeController.abort();
@@ -614,33 +646,34 @@ async function refreshAll(){
   text.textContent = '正在检查…';
   let ok = false;
   try {
-    ok = await loadUsage(controller.signal, seq);
+    ok = await loadUsage(controller.signal, seq, true);
   } catch (e) {
     if (e.name === 'AbortError' || seq !== refreshSeq) return;
     console.error('monitor', e);
     ok = false;
   }
   if (seq !== refreshSeq) return;
+  if (activeController === controller) activeController = null;
   if (ok){
     dot.className = 'dot on';
     text.textContent = '远程在线 ' + new Date().toLocaleTimeString('zh-CN');
+    await loadGuardStatus();
+    await runRecoveryAfterRefresh();
   } else {
     dot.className = 'dot err';
     text.textContent = '远程检查失败';
+    state.partial = null;
     document.querySelectorAll('#accountCards .acct.checking').forEach((node) => node.classList.remove('checking'));
     if (!state.usage && !state.partial){
       const wrap = $('#accountCards');
-      if (wrap && !wrap.querySelector('.acct')) wrap.innerHTML = '<div class="empty">远程检查失败，稍后自动重试或点击「刷新」。</div>';
+      if (wrap && !wrap.querySelector('.acct')) wrap.innerHTML = '<div class="empty">远程检查失败，点击「刷新」重试。</div>';
     }
   }
-  if (activeController === controller) activeController = null;
-  startCountdown();
-  scheduleRefreshTimer();
 }
 $('#refreshBtn').addEventListener('click', refreshAll);
 loadHealth();
-$('#countdown').textContent = refreshSeconds + 's';
-refreshAll();
+loadGuardStatus();
+loadSnapshot();
 
 /* ---------- add-key modal ---------- */
 const mask = $('#modalMask');
@@ -676,7 +709,7 @@ async function deleteAccount(acct, btn){
     + '\n\n此操作不可撤销。';
   if (!window.confirm(message)) return;
   deleteBusy = true;
-  document.querySelectorAll('#existingList .ex-del').forEach((b) => { b.disabled = true; });
+  setDeleteBusy(true);
   if (btn) btn.textContent = '删除中…';
   try {
     const res = await fetch('/api/accounts', {
@@ -695,14 +728,18 @@ async function deleteAccount(acct, btn){
     await loadExisting();
     await loadGuardStatus();
     if (guardOpen) renderGuardBindings();
-    refreshAll();
+    await loadSnapshot();
   } catch (err) {
     toast('删除失败：' + err.message, true);
   } finally {
     deleteBusy = false;
-    document.querySelectorAll('#existingList .ex-del').forEach((b) => { b.disabled = false; });
+    setDeleteBusy(false);
     if (btn && btn.isConnected) btn.textContent = '删除';
   }
+}
+
+function setDeleteBusy(busy){
+  document.querySelectorAll('#existingList .ex-del, #guardBindings .bind-del').forEach((b) => { b.disabled = busy; });
 }
 function openModal(){
   mask.hidden = false;
@@ -726,18 +763,18 @@ async function saveAccount(){
     const r = await fetch('/api/accounts', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ apiKey, label, role }) });
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
-    setMsg('已保存：' + d.account.label + ' · 将立即远程检查', 'ok');
+    setMsg('已保存：' + d.account.label + ' · 点击「刷新」开始远程检查', 'ok');
     $('#accKey').value = ''; $('#accLabel').value = ''; $('#accRole').value = 'primary';
     await loadExisting();
     showRestartBanner();
-    refreshAll();
+    await loadSnapshot();
   } catch (e) { setMsg('保存失败：' + e.message, 'err'); }
   finally { btn.disabled = false; btn.textContent = old; }
 }
 function showRestartBanner(text){
   const b = $('#restartBanner');
   b.hidden = false;
-  $('#restartText').textContent = text || '已添加 Key。面板已开始远程检查；若需让 OpenCode 使用该 Key 轮换，请重启 OpenCode。';
+  $('#restartText').textContent = text || '已添加 Key。点击「刷新」查看远程额度；若需让 OpenCode 使用该 Key 轮换，请重启 OpenCode。';
 }
 $('#bannerClose').addEventListener('click', () => { $('#restartBanner').hidden = true; });
 $('#addBtn').addEventListener('click', openModal);
@@ -755,7 +792,7 @@ $('#accKey').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveAcc
 const GUARD_ACTION_LABELS = {
   disable: '已禁用', enable: '已恢复', 'plan-disable': '将禁用', 'plan-enable': '将恢复',
   override: '人工接管', rearm: '重新接管', external: '外部禁用',
-  'manual-disable': '手动禁用', 'manual-enable': '手动恢复', adopt: '接管', release: '放弃接管', error: '执行失败'
+  'manual-disable': '手动禁用', 'manual-enable': '手动启用', adopt: '接管', release: '放弃接管', error: '执行失败'
 };
 
 function guardMsg(id, text, kind){
@@ -777,7 +814,7 @@ function guardPost(path, body){
 function updateGuardDot(){
   const dot = $('#guardDot'); if (!dot) return;
   dot.className = 'guard-dot';
-  if (!guardStatus){ dot.title = '渠道联动状态读取中'; return; }
+  if (!guardStatus){ dot.title = '渠道恢复状态读取中'; return; }
   const conn = guardStatus.connection || {};
   const tested = Number(conn.testedAt) > 0;
   const testFailed = guardStatus.configured && tested && conn.ok === false;
@@ -785,12 +822,12 @@ function updateGuardDot(){
   else if (!guardStatus.configured || !guardStatus.enabled) { /* neutral */ }
   else if (guardStatus.dryRun) dot.classList.add('dry');
   else dot.classList.add('ok');
-  dot.title = !guardStatus.configured ? '渠道联动未配置'
-    : guardStatus.lastError ? ('渠道联动错误：' + guardStatus.lastError)
-    : testFailed ? ('渠道联动连接失败：' + (conn.message || '未知错误'))
-    : !guardStatus.enabled ? '渠道联动已暂停'
-    : guardStatus.dryRun ? '渠道联动演练中'
-    : '渠道联动运行中';
+  dot.title = !guardStatus.configured ? '渠道恢复未配置'
+    : guardStatus.lastError ? ('渠道恢复错误：' + guardStatus.lastError)
+    : testFailed ? ('new-api 连接失败：' + (conn.message || '未知错误'))
+    : !guardStatus.enabled ? '渠道恢复已暂停'
+    : guardStatus.dryRun ? '渠道恢复演练中'
+    : '渠道恢复运行中';
 }
 
 async function loadGuardStatus(){
@@ -816,12 +853,9 @@ function fillGuardForm(){
   if ($('#guardEnabled')) $('#guardEnabled').checked = !!s.enabled;
   if ($('#guardAutoRestore')) $('#guardAutoRestore').checked = s.autoRestore !== false;
   if ($('#guardDryRun')) $('#guardDryRun').checked = s.dryRun !== false;
-  if ($('#guardDisableAt')) $('#guardDisableAt').value = s.disableAtPercent != null ? s.disableAtPercent : 1;
   if ($('#guardRestoreAt')) $('#guardRestoreAt').value = s.restoreAtPercent != null ? s.restoreAtPercent : 2;
   if ($('#guardChecks')) $('#guardChecks').value = s.restoreChecks != null ? s.restoreChecks : 2;
   if ($('#guardCooldown')) $('#guardCooldown').value = s.cooldownMinutes != null ? s.cooldownMinutes : 5;
-  if ($('#guardInterval')) $('#guardInterval').value = Math.round(((s.checkIntervalMs || 60000) / 1000));
-  if ($('#pageRefreshSeconds')) $('#pageRefreshSeconds').value = refreshSeconds;
 }
 
 function renderGuardMeta(){
@@ -843,7 +877,7 @@ function renderGuardMeta(){
   const policy = $('#guardPolicyState');
   if (policy){
     policy.className = 'conn' + (s.enabled ? (s.dryRun ? ' warn' : ' ok') : '');
-    policy.textContent = s.enabled ? (s.dryRun ? '演练中' : '运行中') : '未启用';
+    policy.textContent = s.enabled ? (s.dryRun ? '演练中' : '恢复运行中') : '未启用';
   }
   const last = $('#guardLastCheck');
   if (last) last.textContent = s.lastCheckAt ? ('检查于 ' + new Date(s.lastCheckAt).toLocaleTimeString('zh-CN')) : '';
@@ -893,13 +927,10 @@ async function openGuard(){
     guardMsg('#guardAutomatchMsg', '保存 new-api 地址和 PAT 后即可刷新并绑定渠道。', '');
     return;
   }
-  try {
-    await loadGuardChannels(false);
-    renderGuardBindings();
-  } catch (e) {
-    renderGuardBindings();
-    guardMsg('#guardTestMsg', e.message, 'bad');
-  }
+  // 手动模式：打开设置只读本地缓存，不主动请求 new-api；需要时点「刷新渠道」。
+  guardChannels = (guardStatus && guardStatus.channels) || [];
+  renderGuardBindings();
+  if (!guardChannels.length) guardMsg('#guardAutomatchMsg', '渠道列表尚未加载，点「刷新渠道」获取。', '');
 }
 function closeGuard(){ $('#drawerMask').hidden = true; guardOpen = false; }
 
@@ -929,14 +960,14 @@ function renderGuardBindings(){
     const channel = binding ? channelById.get(binding.channelId) : null;
     let stateText = '未绑定', stateCls = '';
     if (binding){
+      const status = Number(channel ? channel.status : (binding.channel ? binding.channel.status : NaN));
       if (binding.accountExists === false){ stateText = '账户不存在'; stateCls = 'bad'; }
       else if (!channel && guardChannels.length){ stateText = '绑定失效'; stateCls = 'bad'; }
-      else if (state && state.phase === 'disabled_by_guard'){ stateText = '已禁用'; stateCls = 'bad'; }
-      else if (state && state.phase === 'manual_override'){ stateText = '人工接管'; stateCls = 'warn'; }
-      else if (state && state.phase === 'external'){ stateText = '外部禁用'; stateCls = ''; }
-      else if (state && state.planned && state.planned.action === 'disable'){ stateText = '将禁用'; stateCls = 'warn'; }
+      else if (status === 1){ stateText = '正常'; stateCls = 'ok'; }
       else if (state && state.planned && state.planned.action === 'enable'){ stateText = '将恢复'; stateCls = 'warn'; }
-      else { stateText = '正常'; stateCls = 'ok'; }
+      else if (status === 2 || status === 3){ stateText = '已禁用'; stateCls = 'bad'; }
+      else if (state && state.phase === 'disabled_by_guard'){ stateText = '已禁用'; stateCls = 'bad'; }
+      else { stateText = '待检查'; }
     }
     const list = guardChannels.length ? guardChannels : (binding && binding.channel ? [binding.channel] : []);
     const options = ['<option value="">选择渠道…</option>'];
@@ -950,15 +981,17 @@ function renderGuardBindings(){
     row.className = 'bind-row';
     row.innerHTML = '<div class="bind-acc"><span class="idx">' + pad2(account.index + 1) + '</span><span class="nm" title="' + esc(account.label) + '">' + esc(account.label) + '</span><span class="kh">' + esc(account.keyHint) + '</span></div>'
       + '<div class="bind-sel"><select class="input">' + options.join('') + '</select></div>'
-      + '<div class="bind-status"><span class="bind-state ' + stateCls + '">' + stateText + '</span>' + (binding ? '<button class="btn bind-x" type="button">解绑</button>' : '') + '</div>';
+      + '<div class="bind-status"><span class="bind-state ' + stateCls + '">' + stateText + '</span>' + (binding ? '<button class="btn bind-x" type="button">解绑</button>' : '') + '<button class="btn bind-x bind-del" type="button" title="从账户池删除该 Key">删除</button></div>';
     const select = row.querySelector('select');
     if (!guardChannels.length) select.disabled = true;
     select.addEventListener('change', () => {
       const value = Number(select.value);
       if (value) bindGuardChannel(account.fingerprint, value, select);
     });
-    const unbind = row.querySelector('.bind-x');
+    const unbind = row.querySelector('.bind-x:not(.bind-del)');
     if (unbind) unbind.addEventListener('click', () => unbindGuardChannel(account.fingerprint));
+    const del = row.querySelector('.bind-del');
+    if (del) del.addEventListener('click', () => deleteAccount(account, del));
     rows.push(row);
   }
   for (const binding of bindings){
@@ -985,7 +1018,7 @@ async function bindGuardChannel(fingerprint, channelId, select){
     await loadGuardStatus();
     renderGuardMeta();
     if (guardOpen) renderGuardBindings();
-    refreshAll();
+    await loadSnapshot();
   } catch (e) {
     toast('绑定失败：' + e.message, true);
     await loadGuardStatus();
@@ -997,9 +1030,10 @@ async function bindGuardChannel(fingerprint, channelId, select){
 async function unbindGuardChannel(fingerprint){
   if (guardBusy) return;
   const binding = ((guardStatus && guardStatus.bindings) || []).find((b) => b.fingerprint === fingerprint);
-  const warn = binding && binding.state && binding.state.phase === 'disabled_by_guard'
-    ? '该渠道当前由守卫禁用，解绑后不会自动恢复。确定解绑？'
-    : '解绑后该渠道不会再被自动管理，确定？';
+  const disabled = !!(binding && binding.channel && Number(binding.channel.status) === 2);
+  const warn = disabled
+    ? '该渠道当前处于禁用状态，解绑后不会再自动恢复。确定解绑？'
+    : '解绑后该渠道不会再被自动恢复，确定？';
   if (!window.confirm(warn)) return;
   guardBusy = true;
   try {
@@ -1008,7 +1042,7 @@ async function unbindGuardChannel(fingerprint){
     await loadGuardStatus();
     renderGuardMeta();
     if (guardOpen) renderGuardBindings();
-    refreshAll();
+    await loadSnapshot();
   } catch (e) { toast('解绑失败：' + e.message, true); }
   finally { guardBusy = false; }
 }
@@ -1017,10 +1051,10 @@ async function unbindAllGuardChannels(){
   if (guardBusy) return;
   const bindings = (guardStatus && guardStatus.bindings) || [];
   if (!bindings.length){ toast('当前没有渠道绑定', true); return; }
-  const disabled = bindings.filter((b) => b.state && b.state.phase === 'disabled_by_guard').length;
+  const disabled = bindings.filter((b) => b.channel && Number(b.channel.status) === 2).length;
   const warn = '确定解除全部 ' + bindings.length + ' 个账户的渠道绑定？'
-    + (disabled ? '\n\n其中 ' + disabled + ' 个渠道正由守卫禁用，解绑后会保持禁用。' : '')
-    + '\n\n解绑后守卫不再自动禁用或恢复这些渠道。';
+    + (disabled ? '\n\n其中 ' + disabled + ' 个渠道处于禁用状态，解绑后不会再自动恢复。' : '')
+    + '\n\n解绑后不再自动恢复这些渠道。';
   if (!window.confirm(warn)) return;
   const btn = $('#guardUnbindAll');
   guardBusy = true;
@@ -1031,7 +1065,7 @@ async function unbindAllGuardChannels(){
     await loadGuardStatus();
     renderGuardMeta();
     if (guardOpen) renderGuardBindings();
-    refreshAll();
+    await loadSnapshot();
   } catch (e) {
     toast('一键解绑失败：' + e.message, true);
     await loadGuardStatus();
@@ -1064,8 +1098,8 @@ async function saveGuardConnection(){
       await loadGuardStatus();
       fillGuardForm();
       renderGuardMeta();
-      guardMsg('#guardTestMsg', 'PAT 已清除，联动已关闭。', 'bad');
-      toast('PAT 已清除，联动已关闭', true);
+      guardMsg('#guardTestMsg', 'PAT 已清除，恢复已关闭。', 'bad');
+      toast('PAT 已清除，恢复已关闭', true);
       return;
     }
     btn.textContent = '测试中…';
@@ -1079,7 +1113,7 @@ async function saveGuardConnection(){
       await loadGuardChannels(true);
       renderGuardBindings();
     } catch (e) { guardMsg('#guardTestMsg', e.message, 'bad'); }
-    refreshAll();
+    await loadSnapshot();
   } catch (e) {
     guardMsg('#guardTestMsg', e.message, 'bad');
     toast('保存失败：' + e.message, true);
@@ -1094,17 +1128,11 @@ async function saveGuardPolicy(){
     enabled: $('#guardEnabled').checked,
     autoRestore: $('#guardAutoRestore').checked,
     dryRun: $('#guardDryRun').checked,
-    disableAtPercent: Number($('#guardDisableAt').value),
     restoreAtPercent: Number($('#guardRestoreAt').value),
     restoreChecks: Number($('#guardChecks').value),
     cooldownMinutes: Number($('#guardCooldown').value)
   };
-  if (body.restoreAtPercent <= body.disableAtPercent){ guardMsg('#guardPolicyMsg', '恢复阈值必须大于禁用阈值。', 'bad'); return; }
-  const intervalSec = Number($('#guardInterval').value);
-  if (!Number.isFinite(intervalSec) || intervalSec < 15 || intervalSec > 600){ guardMsg('#guardPolicyMsg', '巡检周期应在 15–600 秒之间。', 'bad'); return; }
-  const pageRefreshSec = Number($('#pageRefreshSeconds').value);
-  if (!Number.isFinite(pageRefreshSec) || pageRefreshSec < 15 || pageRefreshSec > 3600){ guardMsg('#guardPolicyMsg', '页面刷新周期应在 15–3600 秒之间。', 'bad'); return; }
-  body.checkIntervalMs = Math.round(intervalSec * 1000);
+  if (!Number.isFinite(body.restoreAtPercent) || body.restoreAtPercent < 0 || body.restoreAtPercent > 100){ guardMsg('#guardPolicyMsg', '恢复阈值应在 0–100% 之间。', 'bad'); return; }
   const old = btn.textContent;
   btn.disabled = true;
   try {
@@ -1114,33 +1142,16 @@ async function saveGuardPolicy(){
     const s = saved.config || guardStatus || {};
     if ($('#guardEnabled')) $('#guardEnabled').checked = !!s.enabled;
     if (body.enabled && !s.enabled){
-      guardMsg('#guardPolicyMsg', '已保存，但尚未配置连接，联动保持关闭。', 'bad');
+      guardMsg('#guardPolicyMsg', '已保存，但尚未配置连接，恢复保持关闭。', 'bad');
     } else {
-      guardMsg('#guardPolicyMsg', s.enabled ? (s.dryRun ? '已保存 · 演练模式，不会修改渠道' : '已保存 · 自动运行') : '已保存 · 未启用', 'ok');
+      guardMsg('#guardPolicyMsg', s.enabled ? (s.dryRun ? '已保存 · 演练模式，不会修改渠道' : '已保存 · 手动刷新时启用恢复的渠道') : '已保存 · 未启用', 'ok');
     }
-    applyRefreshSeconds(pageRefreshSec);
     toast('策略已保存');
-    refreshAll();
+    await loadSnapshot();
   } catch (e) {
     guardMsg('#guardPolicyMsg', e.message, 'bad');
     toast('保存失败：' + e.message, true);
   } finally { btn.disabled = false; btn.textContent = old; }
-}
-
-async function adoptAllExternal(){
-  const btn = $('#guardAdoptAll'); if (!btn || btn.disabled) return;
-  const old = btn.textContent;
-  btn.disabled = true; btn.textContent = '接管中…';
-  try {
-    const r = await guardPost('/api/guard/adopt', {});
-    toast(r.adopted ? ('已接管 ' + r.adopted + ' 个外部禁用渠道，额度恢复后自动启用') : '没有可接管的外部禁用渠道');
-    await loadGuardStatus();
-    renderGuardMeta();
-    renderGuardBindings();
-    await refreshAll();
-  } catch (e) {
-    toast('接管失败：' + e.message, true);
-  } finally { if (btn.isConnected){ btn.disabled = false; btn.textContent = old; } }
 }
 
 async function refreshGuardChannels(){
@@ -1179,7 +1190,7 @@ async function runAutomatch(){
     renderGuardBindings();
     guardMsg('#guardAutomatchMsg', '匹配完成：新绑定 ' + bound + ' 个' + (manual ? '，' + manual + ' 个需手动' : '') + (failed ? '，失败 ' + failed + ' 个' : '') + '。', failed ? 'bad' : 'ok');
     toast('自动匹配完成');
-    refreshAll();
+    await loadSnapshot();
   } catch (e) {
     guardMsg('#guardAutomatchMsg', '匹配失败：' + e.message, 'bad');
   } finally {
@@ -1205,7 +1216,6 @@ $('#guardAutomatchNo').addEventListener('click', () => {
   guardMsg('#guardAutomatchMsg', '已取消', '');
 });
 $('#guardRefreshChannels').addEventListener('click', refreshGuardChannels);
-$('#guardAdoptAll')?.addEventListener('click', adoptAllExternal);
 $('#guardUnbindAll')?.addEventListener('click', unbindAllGuardChannels);
 $('#guardCheckNow').addEventListener('click', async () => {
   const btn = $('#guardCheckNow');
@@ -1215,10 +1225,11 @@ $('#guardCheckNow').addEventListener('click', async () => {
     const data = await guardPost('/api/guard/check', {});
     await loadGuardStatus();
     renderGuardMeta();
-    await refreshAll();
+    // 恢复检查会优先复用刚刷新的额度快照，这里只读它写回的结果，不再重复请求。
+    await loadSnapshot();
     const result = data.result || {};
-    if (result.skipped) toast('未执行：' + ({ disabled: '联动未启用', unconfigured: '未配置连接', busy: '正在检查', mismatch: '地址状态不匹配' }[result.skipped] || result.skipped), true);
-    else toast('检查完成：' + (result.checked || 0) + ' 个渠道，' + (result.actions || 0) + ' 个动作');
+    if (result.skipped) toast('未执行：' + ({ disabled: '恢复未启用', unconfigured: '未配置连接', busy: '正在检查', mismatch: '地址状态不匹配', 'no-bindings': '还没有绑定渠道' }[result.skipped] || result.skipped), true);
+    else toast('恢复检查完成：' + (result.checked || 0) + ' 个渠道，启用 ' + (result.actions || 0) + ' 个');
   } catch (e) {
     toast('检查失败：' + e.message, true);
   } finally {
@@ -1226,8 +1237,6 @@ $('#guardCheckNow').addEventListener('click', async () => {
     btn.textContent = old;
   }
 });
-loadGuardStatus();
-setInterval(loadGuardStatus, 30000);
 
 // 退出登录（仅在服务端启用了登录时显示）
 (function () {

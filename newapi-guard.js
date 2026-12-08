@@ -367,9 +367,6 @@ function createGuard(options) {
 
   let connection = { ok: false, message: config.baseUrl && config.pat ? '尚未测试' : '未配置', testedAt: 0, channelCount: 0, latencyMs: 0 };
   let channelsCache = { at: 0, items: [] };
-  let timer = null;
-  let initialTimer = null;
-  let nudgeTimer = null;
   let running = false;
   let lastCheckAt = state.lastCheckAt || 0;
   let lastError = null;
@@ -613,7 +610,6 @@ function createGuard(options) {
       if (!Number.isFinite(n) || n < 0 || n > 100) throw new GuardError('恢复阈值应在 0–100% 之间');
       next.restoreAtPercent = n;
     }
-    if (next.restoreAtPercent <= next.disableAtPercent) throw new GuardError('恢复阈值必须大于禁用阈值');
     if (Object.prototype.hasOwnProperty.call(patch, 'restoreChecks')) {
       const n = Math.round(Number(patch.restoreChecks));
       if (!Number.isFinite(n) || n < 1 || n > 10) throw new GuardError('连续恢复轮数应在 1–10 之间');
@@ -646,8 +642,7 @@ function createGuard(options) {
     config = next;
     saveConfigFile();
     saveState(true);
-    schedule();
-    if (config.enabled) nudge(1200);
+    // 手动模式：保存配置后不自动巡检，等用户点「立即检查」。
     return { config: publicConfig(), clearedBindings };
   }
 
@@ -730,7 +725,7 @@ function createGuard(options) {
     const json = await requestJson(config, 'POST', '/api/channel/' + channel.id + '/status', { status });
     const changed = json.data !== false;
     // The channel list is cached. Reflect our own change immediately so the
-    // next evaluation cannot mistake our disable for a human re-enable.
+    // next evaluation sees the channel as enabled.
     const cached = channelsCache.items.find((item) => item.id === channel.id);
     if (cached) cached.status = status;
     channelsCache.at = 0;
@@ -739,19 +734,18 @@ function createGuard(options) {
 
   function setPlanned(channel, channelState, action, remaining, blocked) {
     channelState.planned = {
-      action,
+      action: 'enable',
       at: Date.now(),
-      reason: action === 'disable' ? exhaustedWindows(remaining) : null,
+      reason: null,
       remaining: remaining || null,
       blocked: blocked || '',
     };
-    const key = channel.id + ':' + action;
+    const key = channel.id + ':enable';
     const last = planLoggedAt.get(key) || 0;
     if (Date.now() - last > 10 * 60 * 1000) {
       planLoggedAt.set(key, Date.now());
-      record(action === 'disable' ? 'plan-disable' : 'plan-enable', channel, {
+      record('plan-enable', channel, {
         fingerprint: channelState.fingerprint,
-        reason: action === 'disable' ? exhaustedWindows(remaining) : null,
         remaining,
         dryRun: config.dryRun,
         message: blocked || '',
@@ -759,10 +753,6 @@ function createGuard(options) {
     }
   }
 
-  function exhaustedWindows(remaining) {
-    if (!remaining) return null;
-    return ['rolling', 'weekly', 'monthly'].filter((key) => remaining[key] <= config.disableAtPercent);
-  }
   function hasRecovered(remaining) {
     if (!remaining) return false;
     return remaining.rolling > config.restoreAtPercent
@@ -775,8 +765,10 @@ function createGuard(options) {
     if (!config.baseUrl || !config.pat) return { skipped: 'unconfigured' };
     if (!config.enabled) return { skipped: 'disabled' };
     if (stateMismatch) { lastError = 'new-api 地址或状态已变化，请重新保存配置并绑定渠道'; return { skipped: 'mismatch' }; }
+    // 没有绑定渠道就没有需要恢复的对象：直接返回，避免白跑一轮 OC 额度查询。
+    if (!Object.keys(config.bindings).length) return { skipped: 'no-bindings' };
     running = true;
-    const summary = { reason: reason || 'timer', checked: 0, actions: 0, skipped: 0 };
+    const summary = { reason: reason || 'manual', checked: 0, actions: 0, planned: 0, skipped: 0 };
     try {
       const channels = await getChannels(false);
       connection = { ...connection, ok: true, message: '连接成功', testedAt: Date.now(), channelCount: channels.length };
@@ -793,158 +785,114 @@ function createGuard(options) {
         if (!channel) { summary.skipped++; continue; }
         if (row.enabled === false) { summary.skipped++; continue; }
         summary.checked++;
+
         let channelState = state.channels[channel.id];
-        if (!channelState) {
-          channelState = state.channels[channel.id] = defaultChannelState(fingerprint);
-          if (channel.status !== 1) channelState.phase = 'external';
-        }
+        if (!channelState) channelState = state.channels[channel.id] = defaultChannelState(fingerprint);
         if (channelState.fingerprint !== fingerprint) {
           channelState.fingerprint = fingerprint;
-          channelState.phase = channel.status === 1 ? 'active' : 'external';
-          channelState.armed = true;
-          channelState.confirmed = false;
           channelState.restoreStreak = 0;
+          channelState.planned = null;
         }
         const remaining = row.kind === 'ok' && row.usage ? {
           rolling: Math.max(0, Math.min(100, 100 - Number(row.usage.rolling.percent))),
           weekly: Math.max(0, Math.min(100, 100 - Number(row.usage.weekly.percent))),
           monthly: Math.max(0, Math.min(100, 100 - Number(row.usage.monthly.percent))),
         } : null;
-        const exhausted = exhaustedWindows(remaining);
         const healthy = hasRecovered(remaining);
         const status = Number(channel.status);
         const cooldownOk = Date.now() - (channelState.lastActionAt || 0) >= config.cooldownMinutes * 60000;
         const retryOk = Date.now() >= (channelState.retryAt || 0);
         const label = row.label || binding.label || '';
 
+        channelState.armed = true;
+        channelState.confirmed = false;
+        channelState.adopted = false;
+        channelState.reason = null;
+        channelState.remaining = remaining;
+        channelState.resetsAt = row.kind === 'ok' && row.usage ? {
+          rolling: row.usage.rolling.resetsAt,
+          weekly: row.usage.weekly.resetsAt,
+          monthly: row.usage.monthly.resetsAt,
+        } : null;
+
         if (status === 1) {
-          if (channelState.phase === 'disabled_by_guard' && channelState.confirmed) {
-            channelState.phase = 'manual_override';
-            channelState.armed = false;
-            channelState.confirmed = false;
-            channelState.adopted = false;
-            channelState.restoreStreak = 0;
-            channelState.planned = null;
-            record('override', channel, { fingerprint, label, message: '检测到人工启用，守卫放弃该渠道' });
-            continue;
-          }
-          if (channelState.phase === 'external') {
-            // A channel the guard does not own (manual or auto disabled) was
-            // enabled by someone. Do not immediately disable it again; pause
-            // until the account is healthy, then resume managing it.
-            channelState.phase = 'manual_override';
-            channelState.armed = false;
-            channelState.confirmed = false;
-            record('override', channel, { fingerprint, label, message: '外部禁用的渠道被启用，守卫暂停' });
-          }
-          if (channelState.phase === 'manual_override' && channelState.armed === false) {
-            if (healthy) {
-              channelState.phase = 'active';
-              channelState.armed = true;
-              record('rearm', channel, { fingerprint, label, message: '账户已恢复，守卫重新接管' });
-            } else {
-              channelState.planned = null;
-              continue;
-            }
-          }
-          if (channelState.phase !== 'active' || !channelState.armed) { channelState.planned = null; continue; }
-          if (!remaining) { channelState.planned = null; continue; }
-          if (exhausted.length) {
-            if (config.dryRun) { setPlanned(channel, channelState, 'disable', remaining); continue; }
-            if (!cooldownOk || !retryOk) {
-              setPlanned(channel, channelState, 'disable', remaining, !cooldownOk ? 'cooldown' : 'retry');
-              continue;
-            }
-            try {
-              const changed = await performStatus(channel, 2);
-              if (changed) {
-                channelState.phase = 'disabled_by_guard';
-                channelState.confirmed = true;
-                channelState.armed = true;
-                channelState.restoreStreak = 0;
-                channelState.lastActionAt = Date.now();
-                channelState.lastAction = 'disable';
-                channelState.reason = exhausted;
-                channelState.remaining = remaining;
-                channelState.resetsAt = {
-                  rolling: row.usage.rolling.resetsAt,
-                  weekly: row.usage.weekly.resetsAt,
-                  monthly: row.usage.monthly.resetsAt,
-                };
-                channelState.planned = null;
-                channelState.retryAt = 0;
-                summary.actions++;
-                record('disable', channel, { fingerprint, label, reason: exhausted, remaining });
-              } else {
-                channelState.phase = 'external';
-                channelState.confirmed = false;
-                channelState.planned = null;
-                record('disable', channel, { fingerprint, label, ok: false, reason: exhausted, remaining, message: '接口返回未变更，未接管' });
-              }
-            } catch (err) {
-              channelState.retryAt = Date.now() + RETRY_MS;
-              lastError = err.message;
-              record('error', channel, { fingerprint, label, ok: false, message: err.message, reason: exhausted, remaining });
-            }
-          } else {
-            channelState.planned = null;
-          }
-        } else if (status === 2) {
-          if (channelState.phase === 'disabled_by_guard' && channelState.confirmed) {
-            if (!remaining) { channelState.restoreStreak = 0; channelState.planned = null; continue; }
-            channelState.restoreStreak = healthy ? (channelState.restoreStreak || 0) + 1 : 0;
-            if (!healthy) { channelState.planned = null; continue; }
-            if (!config.autoRestore) {
-              setPlanned(channel, channelState, 'enable', remaining, 'autoRestoreOff');
-              continue;
-            }
-            if (channelState.restoreStreak < config.restoreChecks) {
-              channelState.planned = { action: 'enable', at: Date.now(), blocked: 'streak', streak: channelState.restoreStreak, remaining };
-              continue;
-            }
-            if (config.dryRun) { setPlanned(channel, channelState, 'enable', remaining); continue; }
-            if (!cooldownOk || !retryOk) {
-              setPlanned(channel, channelState, 'enable', remaining, !cooldownOk ? 'cooldown' : 'retry');
-              continue;
-            }
-            try {
-              await performStatus(channel, 1);
-              channelState.phase = 'active';
-              channelState.armed = true;
-              channelState.confirmed = false;
-              channelState.adopted = false;
-              channelState.restoreStreak = 0;
-              channelState.lastActionAt = Date.now();
-              channelState.lastAction = 'enable';
-              channelState.reason = null;
-              channelState.planned = null;
-              channelState.retryAt = 0;
-              summary.actions++;
-              record('enable', channel, { fingerprint, label, remaining, message: '三个窗口均已恢复' });
-            } catch (err) {
-              channelState.retryAt = Date.now() + RETRY_MS;
-              lastError = err.message;
-              record('error', channel, { fingerprint, label, ok: false, message: err.message, remaining });
-            }
-          } else if (channelState.phase !== 'manual_override' && channelState.phase !== 'external') {
-            channelState.phase = 'external';
-            channelState.confirmed = false;
-            channelState.adopted = false;
-            channelState.armed = true;
-            channelState.planned = null;
-            record('external', channel, { fingerprint, label, message: '渠道处于禁用状态（非守卫操作）' });
-          }
-        } else if (status === 3) {
-          if (channelState.phase !== 'external') {
-            channelState.phase = 'external';
-            channelState.confirmed = false;
-            channelState.adopted = false;
-            channelState.armed = true;
-            channelState.planned = null;
-            record('external', channel, { fingerprint, label, message: '渠道被 new-api 自动禁用' });
-          }
-        } else {
+          channelState.phase = 'active';
+          channelState.restoreStreak = 0;
           channelState.planned = null;
+          channelState.updatedAt = Date.now();
+          continue;
+        }
+        if (status !== 2 && status !== 3) {
+          channelState.restoreStreak = 0;
+          channelState.planned = null;
+          channelState.updatedAt = Date.now();
+          continue;
+        }
+        channelState.phase = 'external';
+
+        // 只做“恢复后启用”，任何情况下都不主动禁用渠道。
+        if (!remaining) {
+          channelState.restoreStreak = 0;
+          channelState.planned = { action: 'enable', at: Date.now(), blocked: 'no-data', remaining: null };
+          summary.planned++;
+          channelState.updatedAt = Date.now();
+          continue;
+        }
+        if (!healthy) {
+          channelState.restoreStreak = 0;
+          channelState.planned = { action: 'enable', at: Date.now(), blocked: 'quota', remaining };
+          summary.planned++;
+          channelState.updatedAt = Date.now();
+          continue;
+        }
+
+        channelState.restoreStreak = (channelState.restoreStreak || 0) + 1;
+        if (channelState.restoreStreak < config.restoreChecks) {
+          channelState.planned = { action: 'enable', at: Date.now(), blocked: 'streak', streak: channelState.restoreStreak, remaining };
+          summary.planned++;
+          channelState.updatedAt = Date.now();
+          continue;
+        }
+        if (!config.autoRestore) {
+          setPlanned(channel, channelState, 'enable', remaining, 'autoRestoreOff');
+          summary.planned++;
+          channelState.updatedAt = Date.now();
+          continue;
+        }
+        if (config.dryRun) {
+          setPlanned(channel, channelState, 'enable', remaining);
+          summary.planned++;
+          channelState.updatedAt = Date.now();
+          continue;
+        }
+        if (!cooldownOk || !retryOk) {
+          setPlanned(channel, channelState, 'enable', remaining, !cooldownOk ? 'cooldown' : 'retry');
+          summary.planned++;
+          channelState.updatedAt = Date.now();
+          continue;
+        }
+
+        try {
+          const changed = await performStatus(channel, 1);
+          if (changed) {
+            channelState.phase = 'active';
+            channelState.restoreStreak = 0;
+            channelState.lastActionAt = Date.now();
+            channelState.lastAction = 'enable';
+            channelState.reason = null;
+            channelState.planned = null;
+            channelState.retryAt = 0;
+            summary.actions++;
+            record('enable', channel, { fingerprint, label, remaining, message: '三个窗口均已恢复，自动启用' });
+          } else {
+            channelState.planned = { action: 'enable', at: Date.now(), blocked: 'unchanged', remaining };
+            summary.planned++;
+            record('enable', channel, { fingerprint, label, ok: false, remaining, message: '接口返回未变更' });
+          }
+        } catch (err) {
+          channelState.retryAt = Date.now() + RETRY_MS;
+          lastError = err.message;
+          record('error', channel, { fingerprint, label, ok: false, message: err.message, remaining });
         }
         channelState.updatedAt = Date.now();
       }
@@ -966,126 +914,29 @@ function createGuard(options) {
     return summary;
   }
 
-  async function adoptExternal(fingerprint) {
-    if (!configured()) throw new GuardError('请先配置 new-api 地址和 PAT');
-    const entries = fingerprint
-      ? [[fingerprint, config.bindings[fingerprint]]]
-      : Object.entries(config.bindings);
-    if (fingerprint && !config.bindings[fingerprint]) throw new GuardError('该账户尚未绑定渠道');
-    const channels = await getChannels(true);
-    const byId = new Map(channels.map((item) => [item.id, item]));
-    let adopted = 0, skipped = 0;
-    const items = [];
-    for (const [fp, binding] of entries) {
-      if (!binding) { skipped++; continue; }
-      const channel = byId.get(binding.channelId);
-      if (!channel) { skipped++; items.push({ channelId: binding.channelId, label: binding.label, result: 'missing' }); continue; }
-      const channelState = state.channels[channel.id] || (state.channels[channel.id] = defaultChannelState(fp));
-      channelState.fingerprint = fp;
-      const status = Number(channel.status);
-      if (status === 1) { skipped++; items.push({ channelId: channel.id, label: binding.label, result: 'enabled' }); continue; }
-      if (channelState.phase === 'disabled_by_guard' && channelState.confirmed) { skipped++; items.push({ channelId: channel.id, label: binding.label, result: 'owned' }); continue; }
-      if (status !== 2) { skipped++; items.push({ channelId: channel.id, label: binding.label, result: 'unsupported' }); continue; }
-      channelState.phase = 'disabled_by_guard';
-      channelState.armed = true;
-      channelState.confirmed = true;
-      channelState.adopted = true;
-      channelState.restoreStreak = 0;
-      channelState.lastActionAt = Date.now();
-      channelState.lastAction = 'adopt';
-      channelState.reason = null;
-      channelState.remaining = null;
-      channelState.resetsAt = null;
-      channelState.planned = null;
-      channelState.retryAt = 0;
-      channelState.updatedAt = Date.now();
-      record('adopt', channel, { fingerprint: fp, label: binding.label, message: '已接管外部禁用，等待恢复' });
-      adopted++;
-      items.push({ channelId: channel.id, label: binding.label, result: 'adopted' });
-    }
-    saveState(true);
-    return { adopted, skipped, items };
-  }
-
-  function releaseAdoption(fingerprint) {
-    const binding = config.bindings[fingerprint];
-    if (!binding) throw new GuardError('该账户尚未绑定渠道');
-    const channelState = state.channels[binding.channelId];
-    if (!channelState || channelState.phase !== 'disabled_by_guard' || !channelState.adopted) {
-      throw new GuardError('该渠道当前不在接管状态');
-    }
-    const channel = channelsCache.items.find((item) => item.id === binding.channelId) || { id: binding.channelId, name: binding.name };
-    channelState.phase = 'external';
-    channelState.armed = false;
-    channelState.confirmed = false;
-    channelState.adopted = false;
-    channelState.restoreStreak = 0;
-    channelState.lastActionAt = Date.now();
-    channelState.lastAction = 'release';
-    channelState.planned = null;
-    channelState.retryAt = 0;
-    channelState.updatedAt = Date.now();
-    record('release', channel, { fingerprint, label: binding.label, message: '已放弃接管，保持禁用' });
-    saveState(true);
-    return { channel, released: true };
-  }
-
   async function manualAction(fingerprint, action) {
+    if (action !== 'enable') throw new GuardError('只支持手动启用渠道');
     const binding = config.bindings[fingerprint];
     if (!binding) throw new GuardError('该账户尚未绑定渠道');
-    if (action !== 'disable' && action !== 'enable') throw new GuardError('无效的操作');
     const channels = await getChannels(true);
     const channel = channels.find((item) => item.id === binding.channelId);
     if (!channel) throw new GuardError('渠道不存在，请刷新渠道列表');
     const channelState = state.channels[channel.id] || (state.channels[channel.id] = defaultChannelState(fingerprint));
-    const target = action === 'disable' ? 2 : 1;
-    const changed = await performStatus(channel, target);
+    const changed = await performStatus(channel, 1);
+    channelState.phase = 'active';
+    channelState.armed = true;
+    channelState.confirmed = false;
+    channelState.adopted = false;
     channelState.lastActionAt = Date.now();
-    channelState.lastAction = action;
+    channelState.lastAction = 'enable';
+    channelState.reason = null;
     channelState.restoreStreak = 0;
     channelState.planned = null;
     channelState.retryAt = 0;
     channelState.updatedAt = Date.now();
-    if (action === 'disable') {
-      channelState.phase = 'external';
-      channelState.armed = false;
-      channelState.confirmed = false;
-      channelState.reason = null;
-      channelState.remaining = null;
-    } else {
-      channelState.phase = 'manual_override';
-      channelState.armed = false;
-      channelState.confirmed = false;
-      channelState.reason = null;
-    }
-    record(action === 'disable' ? 'manual-disable' : 'manual-enable', channel, { fingerprint, label: binding.label, message: changed ? '' : '接口返回未变更' });
+    record('manual-enable', channel, { fingerprint, label: binding.label, message: changed ? '' : '接口返回未变更' });
     saveState(true);
     return { channel, changed };
-  }
-
-  function schedule() {
-    if (timer) clearInterval(timer);
-    timer = setInterval(() => { evaluate('timer').catch(() => {}); }, config.checkIntervalMs);
-    if (timer.unref) timer.unref();
-  }
-  function nudge(waitMs) {
-    if (nudgeTimer) clearTimeout(nudgeTimer);
-    nudgeTimer = setTimeout(() => {
-      evaluate('nudge').catch(() => {});
-    }, waitMs == null ? 1500 : waitMs);
-    if (nudgeTimer.unref) nudgeTimer.unref();
-  }
-  function start() {
-    schedule();
-    if (initialTimer) clearTimeout(initialTimer);
-    initialTimer = setTimeout(() => { evaluate('start').catch(() => {}); }, 5000);
-    if (initialTimer.unref) initialTimer.unref();
-  }
-  function stop() {
-    if (timer) clearInterval(timer);
-    if (initialTimer) clearTimeout(initialTimer);
-    if (nudgeTimer) clearTimeout(nudgeTimer);
-    timer = initialTimer = nudgeTimer = null;
   }
 
   return {
@@ -1101,13 +952,8 @@ function createGuard(options) {
     bindingOf,
     unbind,
     unbindAll,
-    adoptExternal,
-    releaseAdoption,
     manualAction,
     evaluate,
-    start,
-    stop,
-    nudge,
     get configFile() { return configFile; },
     get stateFile() { return stateFile; },
   };

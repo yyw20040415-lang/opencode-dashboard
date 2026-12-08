@@ -12,9 +12,9 @@
 | 事实 | 影响 |
 |---|---|
 | 零依赖 Node 服务，没有 `npm install` | 只要 Node ≥ 22，拷代码即可跑 |
-| 后台有 `newapi-guard` 巡检线程（默认 60 秒一轮） | 必须常驻，不能靠终端挂着 → 用 systemd |
+| 服务常驻，但页面和 `newapi-guard` 都是手动触发 | 仍需常驻才能随时打开面板；不会在后台定时请求接口 |
 | 面板本身**没有登录**，能添加 Key、能操作 new-api 渠道 | 公网暴露必须加 nginx Basic Auth |
-| 面板和 new-api **不在同一台机器** | 联动地址必须写公网 HTTPS 域名，且这台机器要能解析它 |
+| 面板和 new-api **不在同一台机器** | 恢复地址必须写公网 HTTPS 域名，且这台机器要能解析它 |
 
 服务只监听 `127.0.0.1:8790`。这个默认值是对的，**不要改成 `0.0.0.0`**，对外统一走 nginx 反代。
 
@@ -23,9 +23,9 @@
 | 文件 | 作用 |
 |---|---|
 | `opencode-go-accounts.json` | 账户池（完整 API Key），0600 |
-| `newapi-guard.json` | new-api 地址、管理员 PAT、绑定表、阈值，0600 |
-| `newapi-guard-state.json` | 守卫状态（谁被禁用、冷却时间），丢失会 fail-closed |
-| `newapi-guard.log` | 守卫动作日志，0600 |
+| `newapi-guard.json` | new-api 地址、管理员 PAT、绑定表、恢复阈值，0600 |
+| `newapi-guard-state.json` | 恢复状态（谁被禁用、冷却时间），丢失会 fail-closed |
+| `newapi-guard.log` | 恢复动作日志，0600 |
 
 **换程序版本不会动这些数据；换运行用户会丢数据。**
 
@@ -205,7 +205,7 @@ curl -I https://dash.comum.top       # 应 401（要求 Basic Auth，说明认�
 
 ---
 
-## 6. 面板与 new-api 不同机：联动怎么填
+## 6. 面板与 new-api 不同机：恢复怎么填
 
 面板在另一台服务器，new-api 在 `api.comum.top`，所以**不能**填 `127.0.0.1`。
 
@@ -231,13 +231,13 @@ curl -I https://api.comum.top
 > **改动地址会清空已有绑定**，第一次就填对。
 > 代码里 HTTP 只允许 loopback，所以这里**必须**是 `https://`；填 `http://` 会被拒绝，这是对的。
 > 如果 `curl` 通但面板报 `ENOTFOUND` / `EAI_AGAIN`，是这台机器的 DNS 或出口代理问题，
-> 不要去改地址（改了会清空绑定和守卫状态）。
+> 不要去改地址（改了会清空绑定和恢复状态）。
 
 ---
 
 ## 7. 从 Windows 迁移已有数据（可选）
 
-想让服务器直接接管你本机已配好的 Key 和联动，把**三份**一起传（以 `ubuntu` 用户为例）：
+想让服务器直接接管你本机已配好的 Key 和恢复配置，把**三份**一起传（以 `ubuntu` 用户为例）：
 
 ```bash
 # 服务器
@@ -288,7 +288,7 @@ tar czf ~/dashboard-backup-$(date +%F).tar.gz -C ~/.config opencode
 | 卡片一直转圈、不逐个亮起 | 反代开了缓冲 | nginx 加 `proxy_buffering off;` |
 | 502 Bad Gateway | 服务没起 / 端口不一致 | `systemctl --user status`；核对 unit 与 nginx 的 `proxy_pass` |
 | `EADDRINUSE` | 8790 被占用 | `ss -lntp \| grep 8790`；或 `PORT=8800 bash deploy/deploy.sh --local .` |
-| 守卫报 `ENOTFOUND` / `EAI_AGAIN` | 这台机器的 DNS 解析不了 new-api 域名 | `getent hosts api.comum.top`；查 DNS/代理，**别改地址** |
+| 恢复检查报 `ENOTFOUND` / `EAI_AGAIN` | 这台机器的 DNS 解析不了 new-api 域名 | `getent hosts api.comum.top`；查 DNS/代理，**别改地址** |
 | `EACCES` 写账户文件 | 文件属主不是运行用户 | `chown -R $(id -un) ~/.config/opencode` |
 | `Failed to set up mount namespacing` | unit 里的 `ProtectSystem` / `PrivateTmp` 在该内核被 AppArmor 限制 | 默认已注释掉；如果你手动开了，先关掉再重启 |
 

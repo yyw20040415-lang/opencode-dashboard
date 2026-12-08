@@ -222,7 +222,7 @@ curl -I https://dash.comum.top         # 应 401
 
 ---
 
-## 7. 配 new-api 联动（面板与 new-api 不同机）
+## 7. 配 new-api 恢复（面板与 new-api 不同机）
 
 面板在这台服务器，new-api 在另一台，所以**不能填 127.0.0.1**。
 
@@ -235,7 +235,7 @@ getent hosts api.comum.top
 curl -I https://api.comum.top
 ```
 
-`curl` 通但面板报 `ENOTFOUND` / `EAI_AGAIN` → DNS 或出口代理问题，**不要改地址**（改了会清空绑定和守卫状态）。
+`curl` 通但面板报 `ENOTFOUND` / `EAI_AGAIN` → DNS 或出口代理问题，**不要改地址**（改了会清空绑定和恢复状态）。
 
 ---
 
@@ -296,7 +296,7 @@ systemctl --user restart opencode-dashboard
 | 保护 main | 建议开 branch protection（Require PR review），并限制谁能改 workflow |
 | 改 unit 模板 | `deploy/opencode-dashboard.user.service` 改动会随下次发布生效；端口/白名单走变量或 `deploy.env` |
 | 改端口 | 设 Variable `PORT` 或改 `deploy.env`，同时改 nginx 的 `proxy_pass` |
-| 数据不在程序目录 | 账户、守卫状态都在 `~/.config/opencode`，发布和回滚都不会碰 |
+| 数据不在程序目录 | 账户、恢复状态都在 `~/.config/opencode`，发布和回滚都不会碰 |
 | linger | 没开的话重启服务器后面板不自启，CI 探活也会失败 |
 | 首次手动装 Node | CI 装不了系统包，这一步永远得手动一次 |
 

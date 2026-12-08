@@ -222,7 +222,7 @@ function fetchUsage(apiKey, fresh){
 }
 
 function aggregateRows(rows, totalAccounts){
-  const agg = { rolling: 0, weekly: 0, monthly: 0, okAccounts: 0, totalAccounts: totalAccounts == null ? rows.length : totalAccounts, health: { healthy: 0, warning: 0, critical: 0, error: 0, disabled: 0 } };
+  const agg = { rolling: 0, weekly: 0, monthly: 0, okAccounts: 0, totalAccounts: totalAccounts == null ? rows.length : totalAccounts, health: { healthy: 0, warning: 0, critical: 0, error: 0, disabled: 0, unknown: 0 } };
   for (const row of rows) {
     if (!row) continue;
     if (row.health && Object.prototype.hasOwnProperty.call(agg.health, row.health.state)) agg.health[row.health.state] += 1;
@@ -233,9 +233,13 @@ function aggregateRows(rows, totalAccounts){
   return agg;
 }
 
-async function collectUsage(){
+async function collectUsage(opts){
+  const fresh = !!(opts && opts.fresh);
   const now = Date.now();
-  if (usageCache.value && now - usageCache.at < usageTtlMs()) return usageCache.value;
+  if (!fresh && usageCache.value && now - usageCache.at < usageTtlMs()){
+    // 账户增删或 enabled 变化后，旧快照不能继续用于恢复检查。
+    if (cacheMatchesAccounts(usageCache.value, accountMetaList(loadAccounts().accounts))) return usageCache.value;
+  }
   if (usageCache.promise) return usageCache.promise;
   const pending = (async () => {
     const { accounts } = loadAccounts();
@@ -243,7 +247,7 @@ async function collectUsage(){
     const rows = await Promise.all(accounts.map(async (a, i) => {
       const base = { index: i, fingerprint: fingerprintOf(a.apiKey), label: accountLabel(a, i), role: a.role || 'primary', enabled: a.enabled !== false, keyHint: maskKey(a.apiKey) };
       if (a.enabled === false) { const row = { ...base, kind: 'disabled', checkedAt, latencyMs: 0 }; return { ...row, health: classifyAccountHealth(row) }; }
-      const r = await fetchUsage(a.apiKey, false);
+      const r = await fetchUsage(a.apiKey, fresh);
       const row = r.ok
         ? { ...base, kind: 'ok', usage: r.usage, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode }
         : { ...base, kind: 'error', error: r.error, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode || null };
@@ -262,6 +266,7 @@ const guard = createGuard({
   dir: process.env.NEWAPI_GUARD_DIR || path.dirname(ACCOUNTS_FILE),
   accountsFile: ACCOUNTS_FILE,
   getAccounts: () => loadAccounts().accounts,
+  // 恢复检查只启用已恢复的渠道；复用页面刚刷新的额度快照，避免重复请求 OC。
   getUsage: async () => {
     const value = await collectUsage();
     return { accounts: value.accounts, fetchedAt: value.fetchedAt };
@@ -271,7 +276,8 @@ const guard = createGuard({
 function usageTtlMs(){
   const cfg = guard && guard.publicConfig ? guard.publicConfig() : null;
   const interval = Number(cfg && cfg.checkIntervalMs);
-  return Math.max(5000, (Number.isFinite(interval) && interval > 0 ? interval : 60000) - 2000);
+  // 页面刷新后立即做恢复检查时复用快照；超过 30 秒则重新查询。
+  return Math.max(5000, Math.min(30000, (Number.isFinite(interval) && interval > 0 ? interval : 60000) - 2000));
 }
 
 function guardRowInfo(info, fingerprint, guardState){
@@ -299,8 +305,65 @@ async function handleUsage(res){
   sendJson(res, 200, { fetchedAt: value.fetchedAt, source: { type: 'remote', endpoint: USAGE_URL }, accountsFile: ACCOUNTS_FILE, accounts, aggregate: value.aggregate });
 }
 
-async function handleUsageStream(req, res){
+function accountMetaList(accounts){
+  return accounts.map((a, i) => ({
+    index: i,
+    fingerprint: fingerprintOf(a.apiKey),
+    label: accountLabel(a, i),
+    role: a.role || 'primary',
+    enabled: a.enabled !== false,
+    keyHint: maskKey(a.apiKey),
+  }));
+}
+
+// 只读上次快照：不请求 OC，也不请求 new-api；停用账户永远按停用处理。
+function cachedMonitorRows(meta, info, guardState){
+  const cached = usageCache.value && Array.isArray(usageCache.value.accounts) ? usageCache.value.accounts : [];
+  const byFingerprint = new Map();
+  for (const row of cached) if (row && row.fingerprint) byFingerprint.set(row.fingerprint, row);
+  let hasSnapshot = false;
+  const rows = meta.map((m, i) => {
+    if (m.enabled === false){
+      const row = { ...m, index: i, kind: 'disabled', checkedAt: 0, latencyMs: 0 };
+      return { ...row, health: classifyAccountHealth(row), guard: guardRowInfo(info, m.fingerprint, guardState) };
+    }
+    const hit = byFingerprint.get(m.fingerprint);
+    if (hit && (hit.kind === 'ok' || hit.kind === 'error')){
+      hasSnapshot = true;
+      const row = { ...hit, ...m, index: i };
+      return { ...row, guard: guardRowInfo(info, m.fingerprint, guardState) };
+    }
+    const row = { ...m, index: i, kind: 'pending', checkedAt: 0, latencyMs: 0 };
+    return {
+      ...row,
+      health: { state: 'unknown', label: '待刷新', message: '尚未查询；点击「刷新」读取远程额度' },
+      guard: guardRowInfo(info, m.fingerprint, guardState),
+    };
+  });
+  return { rows, hasSnapshot, fetchedAt: hasSnapshot && usageCache.value ? usageCache.value.fetchedAt : 0 };
+}
+
+function handleUsageCache(res){
   const { accounts } = loadAccounts();
+  const guardState = guard.publicConfig();
+  const info = guard.getMonitorInfo();
+  const meta = accountMetaList(accounts);
+  const snapshot = cachedMonitorRows(meta, info, guardState);
+  const aggregate = aggregateRows(snapshot.rows, snapshot.rows.length);
+  sendJson(res, 200, {
+    ok: true,
+    cached: snapshot.hasSnapshot,
+    fetchedAt: snapshot.fetchedAt,
+    accounts: snapshot.rows,
+    aggregate,
+    accountsFile: ACCOUNTS_FILE,
+  });
+}
+
+async function handleUsageStream(req, res, url){
+  const { accounts } = loadAccounts();
+  // 手动刷新（?fresh=1）跳过快照，强制实时查询启用的 Key；停用的 Key 不请求远程接口。
+  const fresh = !!(url && url.searchParams.get('fresh') === '1');
   const startedAt = Date.now();
   const guardState = guard.publicConfig();
   const info = guard.getMonitorInfo();
@@ -319,17 +382,10 @@ async function handleUsageStream(req, res){
       res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
     } catch (e) { closed = true; }
   };
-  const meta = accounts.map((a, i) => ({
-    index: i,
-    fingerprint: fingerprintOf(a.apiKey),
-    label: accountLabel(a, i),
-    role: a.role || 'primary',
-    enabled: a.enabled !== false,
-    keyHint: maskKey(a.apiKey),
-  }));
-  send('start', { accounts: meta, total: accounts.length, startedAt });
+  const meta = accountMetaList(accounts);
+  send('start', { accounts: meta, total: accounts.length, startedAt, fresh });
   try {
-    const cached = usageCache.value && (Date.now() - usageCache.at < usageTtlMs()) && cacheMatchesAccounts(usageCache.value, meta)
+    const cached = !fresh && usageCache.value && (Date.now() - usageCache.at < usageTtlMs()) && cacheMatchesAccounts(usageCache.value, meta)
       ? usageCache.value
       : null;
     if (cached){
@@ -387,7 +443,7 @@ async function handleOneUsage(req, res, url){
       : { ...base, kind: 'error', error: r.error, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode || null };
   }
   const withHealth = { ...row, health: classifyAccountHealth(row) };
-  if (withHealth.kind === 'ok' && usageCache.value && Array.isArray(usageCache.value.accounts)){
+  if ((withHealth.kind === 'ok' || withHealth.kind === 'error') && usageCache.value && Array.isArray(usageCache.value.accounts)){
     const cached = usageCache.value.accounts[index];
     if (cached && cached.fingerprint === base.fingerprint){
       usageCache.value.accounts[index] = withHealth;
@@ -454,18 +510,6 @@ async function handleGuard(req, res, pathname, url){
       requireSameOrigin();
       await readJsonBody();
       const result = guard.unbindAll();
-      return sendJson(res, 200, { ok: true, ...result });
-    }
-    if (pathname === '/api/guard/adopt' && method === 'POST') {
-      requireSameOrigin();
-      const body = await readJsonBody();
-      const result = await guard.adoptExternal(body.fingerprint || null);
-      return sendJson(res, 200, { ok: true, ...result });
-    }
-    if (pathname === '/api/guard/release' && method === 'POST') {
-      requireSameOrigin();
-      const body = await readJsonBody();
-      const result = guard.releaseAdoption(body.fingerprint);
       return sendJson(res, 200, { ok: true, ...result });
     }
     if (pathname === '/api/guard/action' && method === 'POST') {
@@ -620,7 +664,8 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/health') return sendJson(res, 200, { ok: true, home: HOME, accountsFile: ACCOUNTS_FILE, accountsExists: fs.existsSync(ACCOUNTS_FILE), source: USAGE_URL, node: process.version, uptime: process.uptime() });
     if (p === '/api/monitor/account') return await handleOneUsage(req, res, url);
-    if (p === '/api/monitor/stream') return await handleUsageStream(req, res);
+    if (p === '/api/monitor/cache') return handleUsageCache(res);
+    if (p === '/api/monitor/stream') return await handleUsageStream(req, res, url);
     if (p === '/api/usage' || p === '/api/monitor') return await handleUsage(res);
     if (p.startsWith('/api/guard/')) return await handleGuard(req, res, p, url);
     if (p === '/api/accounts') {
@@ -688,5 +733,5 @@ server.listen(PORT, HOST, () => {
   } else {
     console.log('  login        : 未启用（仅本机访问）');
   }
-  guard.start();
+  console.log('  refresh      : 手动（页面与守卫都不自动请求接口）');
 });
