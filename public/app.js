@@ -133,10 +133,7 @@ function renderGuardBadge(g){
   if (g.planned && g.planned.action === 'enable' && guardOn){
     const blocked = g.planned.blocked === 'quota' ? ' · 等待额度恢复'
       : g.planned.blocked === 'no-data' ? ' · 无额度数据'
-      : g.planned.blocked === 'streak' ? ' · 等待下一轮'
       : g.planned.blocked === 'autoRestoreOff' ? ' · 自动恢复已关'
-      : g.planned.blocked === 'cooldown' ? ' · 冷却中'
-      : g.planned.blocked === 'retry' ? ' · 等待重试'
       : g.planned.blocked === 'unchanged' ? ' · 启用未生效'
       : g.dryRun ? ' · 演练' : '';
     return '<div class="acct-guard warn">' + esc(channel) + ' · 将恢复' + esc(blocked) + '</div>';
@@ -854,8 +851,6 @@ function fillGuardForm(){
   if ($('#guardAutoRestore')) $('#guardAutoRestore').checked = s.autoRestore !== false;
   if ($('#guardDryRun')) $('#guardDryRun').checked = s.dryRun !== false;
   if ($('#guardRestoreAt')) $('#guardRestoreAt').value = s.restoreAtPercent != null ? s.restoreAtPercent : 2;
-  if ($('#guardChecks')) $('#guardChecks').value = s.restoreChecks != null ? s.restoreChecks : 2;
-  if ($('#guardCooldown')) $('#guardCooldown').value = s.cooldownMinutes != null ? s.cooldownMinutes : 5;
 }
 
 function renderGuardMeta(){
@@ -1128,9 +1123,7 @@ async function saveGuardPolicy(){
     enabled: $('#guardEnabled').checked,
     autoRestore: $('#guardAutoRestore').checked,
     dryRun: $('#guardDryRun').checked,
-    restoreAtPercent: Number($('#guardRestoreAt').value),
-    restoreChecks: Number($('#guardChecks').value),
-    cooldownMinutes: Number($('#guardCooldown').value)
+    restoreAtPercent: Number($('#guardRestoreAt').value)
   };
   if (!Number.isFinite(body.restoreAtPercent) || body.restoreAtPercent < 0 || body.restoreAtPercent > 100){ guardMsg('#guardPolicyMsg', '恢复阈值应在 0–100% 之间。', 'bad'); return; }
   const old = btn.textContent;
@@ -1144,7 +1137,7 @@ async function saveGuardPolicy(){
     if (body.enabled && !s.enabled){
       guardMsg('#guardPolicyMsg', '已保存，但尚未配置连接，恢复保持关闭。', 'bad');
     } else {
-      guardMsg('#guardPolicyMsg', s.enabled ? (s.dryRun ? '已保存 · 演练模式，不会修改渠道' : '已保存 · 手动刷新时启用恢复的渠道') : '已保存 · 未启用', 'ok');
+      guardMsg('#guardPolicyMsg', s.enabled ? (s.dryRun ? '已保存 · 演练模式，不会修改渠道' : '已保存 · 手动刷新时立即启用恢复的渠道') : '已保存 · 未启用', 'ok');
     }
     toast('策略已保存');
     await loadSnapshot();

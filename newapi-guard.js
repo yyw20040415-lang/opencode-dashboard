@@ -18,8 +18,6 @@ const DEFAULTS = {
   autoRestore: true,
   disableAtPercent: 1,
   restoreAtPercent: 2,
-  restoreChecks: 2,
-  cooldownMinutes: 5,
   checkIntervalMs: 60000,
   bindings: {},
 };
@@ -27,7 +25,6 @@ const DEFAULTS = {
 const HISTORY_LIMIT = 100;
 const CHANNEL_CACHE_MS = 15000;
 const ACTION_GAP_MS = 500;
-const RETRY_MS = 5 * 60 * 1000;
 const HTTP_TIMEOUT_MS = 10000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
@@ -143,8 +140,6 @@ function normalizeConfig(raw) {
     autoRestore: src.autoRestore !== false,
     disableAtPercent: numberIn(src.disableAtPercent, DEFAULTS.disableAtPercent, 0, 100),
     restoreAtPercent: numberIn(src.restoreAtPercent, DEFAULTS.restoreAtPercent, 0, 100),
-    restoreChecks: intIn(src.restoreChecks, DEFAULTS.restoreChecks, 1, 10),
-    cooldownMinutes: intIn(src.cooldownMinutes, DEFAULTS.cooldownMinutes, 0, 120),
     checkIntervalMs: intIn(src.checkIntervalMs, DEFAULTS.checkIntervalMs, 15000, 600000),
     bindings,
   };
@@ -387,8 +382,6 @@ function createGuard(options) {
       autoRestore: config.autoRestore,
       disableAtPercent: config.disableAtPercent,
       restoreAtPercent: config.restoreAtPercent,
-      restoreChecks: config.restoreChecks,
-      cooldownMinutes: config.cooldownMinutes,
       checkIntervalMs: config.checkIntervalMs,
       bindingsCount: Object.keys(config.bindings).length,
       connection,
@@ -610,16 +603,6 @@ function createGuard(options) {
       if (!Number.isFinite(n) || n < 0 || n > 100) throw new GuardError('恢复阈值应在 0–100% 之间');
       next.restoreAtPercent = n;
     }
-    if (Object.prototype.hasOwnProperty.call(patch, 'restoreChecks')) {
-      const n = Math.round(Number(patch.restoreChecks));
-      if (!Number.isFinite(n) || n < 1 || n > 10) throw new GuardError('连续恢复轮数应在 1–10 之间');
-      next.restoreChecks = n;
-    }
-    if (Object.prototype.hasOwnProperty.call(patch, 'cooldownMinutes')) {
-      const n = Math.round(Number(patch.cooldownMinutes));
-      if (!Number.isFinite(n) || n < 0 || n > 120) throw new GuardError('冷却时间应在 0–120 分钟之间');
-      next.cooldownMinutes = n;
-    }
     if (Object.prototype.hasOwnProperty.call(patch, 'checkIntervalMs')) {
       const n = Math.round(Number(patch.checkIntervalMs));
       if (!Number.isFinite(n) || n < 15000 || n > 600000) throw new GuardError('巡检间隔应在 15–600 秒之间');
@@ -800,8 +783,6 @@ function createGuard(options) {
         } : null;
         const healthy = hasRecovered(remaining);
         const status = Number(channel.status);
-        const cooldownOk = Date.now() - (channelState.lastActionAt || 0) >= config.cooldownMinutes * 60000;
-        const retryOk = Date.now() >= (channelState.retryAt || 0);
         const label = row.label || binding.label || '';
 
         channelState.armed = true;
@@ -846,13 +827,8 @@ function createGuard(options) {
           continue;
         }
 
-        channelState.restoreStreak = (channelState.restoreStreak || 0) + 1;
-        if (channelState.restoreStreak < config.restoreChecks) {
-          channelState.planned = { action: 'enable', at: Date.now(), blocked: 'streak', streak: channelState.restoreStreak, remaining };
-          summary.planned++;
-          channelState.updatedAt = Date.now();
-          continue;
-        }
+        // 恢复即启用：不再等待连续轮数或冷却时间。
+        channelState.restoreStreak = 0;
         if (!config.autoRestore) {
           setPlanned(channel, channelState, 'enable', remaining, 'autoRestoreOff');
           summary.planned++;
@@ -861,12 +837,6 @@ function createGuard(options) {
         }
         if (config.dryRun) {
           setPlanned(channel, channelState, 'enable', remaining);
-          summary.planned++;
-          channelState.updatedAt = Date.now();
-          continue;
-        }
-        if (!cooldownOk || !retryOk) {
-          setPlanned(channel, channelState, 'enable', remaining, !cooldownOk ? 'cooldown' : 'retry');
           summary.planned++;
           channelState.updatedAt = Date.now();
           continue;
@@ -890,7 +860,6 @@ function createGuard(options) {
             record('enable', channel, { fingerprint, label, ok: false, remaining, message: '接口返回未变更' });
           }
         } catch (err) {
-          channelState.retryAt = Date.now() + RETRY_MS;
           lastError = err.message;
           record('error', channel, { fingerprint, label, ok: false, message: err.message, remaining });
         }
