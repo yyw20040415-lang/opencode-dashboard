@@ -383,6 +383,8 @@ function createGuard(options) {
       enabled: config.enabled,
       dryRun: config.dryRun,
       autoRestore: config.autoRestore,
+      // 前端据此确认服务端支持“先判断、确认后启用”，避免旧服务端直接启用渠道。
+      confirmBeforeEnable: true,
       disableAtPercent: config.disableAtPercent,
       restoreAtPercent: config.restoreAtPercent,
       checkIntervalMs: config.checkIntervalMs,
@@ -735,7 +737,7 @@ function createGuard(options) {
         fingerprint: channelState.fingerprint,
         remaining,
         dryRun: config.dryRun,
-        message: blocked || '',
+        message: blocked === 'confirm' ? '等待用户确认启用' : (blocked || ''),
       });
     }
   }
@@ -747,7 +749,12 @@ function createGuard(options) {
       && remaining.monthly > config.restoreAtPercent;
   }
 
-  async function evaluate(reason) {
+  // options.confirm：本轮允许启用的账户指纹；不传时只判断候选，不修改 new-api。
+  async function evaluate(reason, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const confirmSet = Array.isArray(opts.confirm)
+      ? new Set(opts.confirm.filter((fp) => typeof fp === 'string' && /^[0-9a-f]{16}$/.test(fp)))
+      : null;
     if (running) return { skipped: 'busy' };
     if (!config.baseUrl || !config.pat) return { skipped: 'unconfigured' };
     if (!config.enabled) return { skipped: 'disabled' };
@@ -755,7 +762,7 @@ function createGuard(options) {
     // 没有绑定渠道就没有需要恢复的对象：直接返回，避免白跑一轮 OC 额度查询。
     if (!Object.keys(config.bindings).length) return { skipped: 'no-bindings' };
     running = true;
-    const summary = { reason: reason || 'manual', checked: 0, actions: 0, planned: 0, skipped: 0 };
+    const summary = { reason: reason || 'manual', checked: 0, actions: 0, planned: 0, skipped: 0, candidates: [] };
     try {
       const channels = await getChannels(false);
       connection = { ...connection, ok: true, message: '连接成功', testedAt: Date.now(), channelCount: channels.length };
@@ -853,6 +860,20 @@ function createGuard(options) {
           channelState.updatedAt = Date.now();
           continue;
         }
+        // 恢复启用必须由用户确认：没有 confirm 指纹时只登记候选，不修改 new-api。
+        if (!(confirmSet && confirmSet.has(fingerprint))) {
+          setPlanned(channel, channelState, 'enable', remaining, 'confirm');
+          summary.planned++;
+          summary.candidates.push({
+            channelId: channel.id,
+            fingerprint,
+            label,
+            remaining,
+            resetsAt: channelState.resetsAt,
+          });
+          channelState.updatedAt = Date.now();
+          continue;
+        }
 
         try {
           const changed = await performStatus(channel, 1);
@@ -866,7 +887,7 @@ function createGuard(options) {
             channelState.planned = null;
             channelState.retryAt = 0;
             summary.actions++;
-            record('enable', channel, { fingerprint, label, remaining, message: '三个窗口均已恢复，自动启用' });
+            record('enable', channel, { fingerprint, label, remaining, message: '用户确认后启用' });
           } else {
             channelState.planned = { action: 'enable', at: Date.now(), blocked: 'unchanged', remaining };
             summary.planned++;

@@ -22,7 +22,7 @@
       <button id="settingsBtn" class="btn" title="渠道恢复设置"><span class="guard-dot" id="guardDot"></span>设置</button>
       <button id="logoutBtn" class="btn" title="退出登录" hidden>退出</button>
       <button id="addBtn" class="btn primary">＋ 添加 Key</button>
-      <button id="refreshBtn" class="btn" title="手动刷新：实时查询所有启用的 Key；已停用的 Key 不会请求接口">刷新</button>
+      <button id="refreshBtn" class="btn" title="手动刷新：实时查询所有启用的 Key；额度恢复的渠道会先弹窗确认是否启用">刷新</button>
     </div>
   </div>
 </header>
@@ -144,7 +144,7 @@
     <div class="drawer-head">
       <div>
         <h3 id="drawerTitle">渠道恢复</h3>
-        <p class="drawer-sub">手动刷新时，已绑定渠道的额度恢复后自动启用；不会自动禁用渠道</p>
+        <p class="drawer-sub">手动刷新时，已绑定渠道的额度恢复后会弹窗确认，确认后才启用；不会自动禁用渠道</p>
       </div>
       <button class="modal-x" id="drawerClose" title="关闭">×</button>
     </div>
@@ -174,7 +174,7 @@
         <div class="dsec-head"><span>恢复策略</span><span class="conn" id="guardPolicyState"></span></div>
         <div class="switches">
           <label class="switch"><input type="checkbox" id="guardEnabled" /><span class="switch-track"></span><span>启用恢复</span></label>
-          <label class="switch"><input type="checkbox" id="guardAutoRestore" /><span class="switch-track"></span><span>恢复后启用</span></label>
+          <label class="switch"><input type="checkbox" id="guardAutoRestore" /><span class="switch-track"></span><span>恢复后提示启用</span></label>
           <label class="switch"><input type="checkbox" id="guardDryRun" /><span class="switch-track"></span><span>演练模式</span></label>
         </div>
         <div class="grid-num">
@@ -184,9 +184,9 @@
           <button id="guardSavePolicy" class="btn" type="button">保存策略</button>
           <span class="fhint" id="guardPolicyMsg"></span>
         </div>
-        <div class="fhint" style="margin-top:8px">三个窗口都高于恢复阈值后，立即启用对应渠道；额度耗尽不会自动禁用。</div>
-        <div class="fhint" style="margin-top:4px">手动模式：页面不会自动刷新，守卫也不会在后台定时巡检；点顶部「刷新」实时查询启用的 Key，并顺带检查一次恢复。</div>
-        <div class="fhint" style="margin-top:4px">「立即检查恢复」可单独触发一轮恢复检查。</div>
+        <div class="fhint" style="margin-top:8px">三个窗口都高于恢复阈值后，弹窗确认启用对应渠道；额度耗尽不会自动禁用。</div>
+        <div class="fhint" style="margin-top:4px">手动模式：页面不会自动刷新，守卫也不会在后台定时巡检；点顶部「刷新」实时查询启用的 Key，并顺带检查一次恢复（启用前需确认）。</div>
+        <div class="fhint" style="margin-top:4px">「立即检查恢复」可单独触发一轮恢复检查，同样会先确认再启用。</div>
       </section>
 
       <section class="dsec">

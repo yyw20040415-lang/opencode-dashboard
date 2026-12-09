@@ -490,8 +490,11 @@ async function handleGuard(req, res, pathname, url){
     }
     if (pathname === '/api/guard/check' && method === 'POST') {
       requireSameOrigin();
-      await readJsonBody();
-      const result = await guard.evaluate('manual');
+      const body = await readJsonBody();
+      const result = await guard.evaluate('manual', {
+        // 不带 confirm 时只返回候选，不修改渠道；页面弹窗确认后再提交指纹列表真正启用。
+        confirm: body && Array.isArray(body.confirm) ? body.confirm : null,
+      });
       return sendJson(res, 200, { ok: true, result, status: guard.publicConfig() });
     }
     if (pathname === '/api/guard/channels' && method === 'GET') {

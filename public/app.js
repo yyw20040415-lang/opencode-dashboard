@@ -134,6 +134,7 @@ function renderGuardBadge(g, hasData){
   if (hasData && g.planned && g.planned.action === 'enable' && guardOn){
     const blocked = g.planned.blocked === 'quota' ? ' · 等待额度恢复'
       : g.planned.blocked === 'no-data' ? ' · 无额度数据'
+      : g.planned.blocked === 'confirm' ? ' · 待确认启用'
       : g.planned.blocked === 'autoRestoreOff' ? ' · 自动恢复已关'
       : g.planned.blocked === 'unchanged' ? ' · 启用未生效'
       : g.dryRun ? ' · 演练' : '';
@@ -659,17 +660,57 @@ async function loadSnapshot(){
   }
 }
 
-// 手动刷新后：只对已绑定且额度恢复的渠道做一轮“启用”检查，不会禁用任何渠道。
+// 恢复候选的确认文案：列出账户、渠道和三个窗口的剩余额度。
+function recoveryConfirmText(candidates){
+  const lines = candidates.map((c) => {
+    const remain = c.remaining
+      ? ' · 剩余 5 小时 ' + fmtPct(c.remaining.rolling) + ' / 本周 ' + fmtPct(c.remaining.weekly) + ' / 本月 ' + fmtPct(c.remaining.monthly)
+      : '';
+    return '· ' + (c.label || ('账户 #' + c.channelId)) + '（渠道 #' + c.channelId + '）' + remain;
+  });
+  return '检测到 ' + candidates.length + ' 个已绑定渠道的额度已恢复：\n\n'
+    + lines.join('\n') + '\n\n'
+    + '点击「确定」立即启用这些渠道；点击「取消」保持禁用，下次检查会再次询问。\n'
+    + '只想启用其中一部分时，请先取消，再在账户卡片上手动点「启用」。';
+}
+
+// 恢复检查分两步：先让服务端只判断可恢复的渠道（不修改 new-api），
+// 用户确认后再提交指纹列表真正启用。刷新和「立即检查恢复」都走这里。
+async function recoverChannels(){
+  await loadGuardStatus();
+  const s = guardStatus || {};
+  if (!s.configured || !s.enabled) return { skipped: 'disabled' };
+  if (s.confirmBeforeEnable !== true) return { skipped: 'server-outdated' };
+  if (!((s.bindings || []).length)) return { skipped: 'no-bindings' };
+  const planData = await guardPost('/api/guard/check', {});
+  const plan = planData.result || {};
+  let result = plan;
+  if (!plan.skipped){
+    const candidates = Array.isArray(plan.candidates) ? plan.candidates : [];
+    if (candidates.length){
+      if (window.confirm(recoveryConfirmText(candidates))){
+        const data = await guardPost('/api/guard/check', { confirm: candidates.map((c) => c.fingerprint) });
+        result = data.result || {};
+      } else {
+        result = { ...plan, actions: 0, declined: candidates.length };
+      }
+    }
+  }
+  await loadGuardStatus();
+  await loadSnapshot();
+  return result;
+}
+
+// 手动刷新后：只启用额度已恢复且用户确认过的绑定渠道，不会禁用任何渠道。
 async function runRecoveryAfterRefresh(){
-  if (!guardStatus || !guardStatus.configured || !guardStatus.enabled) return;
-  if (!((guardStatus.bindings || []).length)) return;
   try {
-    const data = await guardPost('/api/guard/check', {});
-    const result = data.result || {};
-    if (result.skipped) return;
+    const result = await recoverChannels();
+    if (!result || result.skipped) {
+      if (result && result.skipped === 'server-outdated') toast('面板服务端进程未重启，已跳过恢复检查；重启后才会弹窗确认', true);
+      return;
+    }
     if (result.actions > 0) toast('已恢复启用 ' + result.actions + ' 个渠道');
-    await loadGuardStatus();
-    await loadSnapshot();
+    else if (result.declined) toast('已保留 ' + result.declined + ' 个渠道为禁用状态');
   } catch (e) {
     console.error('recovery', e);
   }
@@ -697,7 +738,6 @@ async function refreshAll(){
   if (ok){
     dot.className = 'dot on';
     text.textContent = '远程在线 ' + new Date().toLocaleTimeString('zh-CN');
-    await loadGuardStatus();
     await runRecoveryAfterRefresh();
   } else {
     dot.className = 'dot err';
@@ -1002,7 +1042,10 @@ function renderGuardBindings(){
       if (binding.accountExists === false){ stateText = '账户不存在'; stateCls = 'bad'; }
       else if (!channel && guardChannels.length){ stateText = '绑定失效'; stateCls = 'bad'; }
       else if (status === 1){ stateText = '正常'; stateCls = 'ok'; }
-      else if (state && state.planned && state.planned.action === 'enable'){ stateText = '将恢复'; stateCls = 'warn'; }
+      else if (state && state.planned && state.planned.action === 'enable'){
+        stateText = state.planned.blocked === 'confirm' ? '待确认' : '将恢复';
+        stateCls = 'warn';
+      }
       else if (status === 2 || status === 3){ stateText = '已禁用'; stateCls = 'bad'; }
       else if (state && state.phase === 'disabled_by_guard'){ stateText = '已禁用'; stateCls = 'bad'; }
       else { stateText = '待检查'; }
@@ -1180,7 +1223,7 @@ async function saveGuardPolicy(){
     if (body.enabled && !s.enabled){
       guardMsg('#guardPolicyMsg', '已保存，但尚未配置连接，恢复保持关闭。', 'bad');
     } else {
-      guardMsg('#guardPolicyMsg', s.enabled ? (s.dryRun ? '已保存 · 演练模式，不会修改渠道' : '已保存 · 手动刷新时立即启用恢复的渠道') : '已保存 · 未启用', 'ok');
+      guardMsg('#guardPolicyMsg', s.enabled ? (s.dryRun ? '已保存 · 演练模式，不会修改渠道' : '已保存 · 手动刷新时弹窗确认启用恢复的渠道') : '已保存 · 未启用', 'ok');
     }
     toast('策略已保存');
     await loadSnapshot();
@@ -1258,14 +1301,12 @@ $('#guardCheckNow').addEventListener('click', async () => {
   const old = btn.textContent;
   btn.disabled = true; btn.textContent = '检查中…';
   try {
-    const data = await guardPost('/api/guard/check', {});
-    await loadGuardStatus();
-    renderGuardMeta();
-    // 恢复检查会优先复用刚刷新的额度快照，这里只读它写回的结果，不再重复请求。
-    await loadSnapshot();
-    const result = data.result || {};
-    if (result.skipped) toast('未执行：' + ({ disabled: '恢复未启用', unconfigured: '未配置连接', busy: '正在检查', mismatch: '地址状态不匹配', 'no-bindings': '还没有绑定渠道' }[result.skipped] || result.skipped), true);
-    else toast('恢复检查完成：' + (result.checked || 0) + ' 个渠道，启用 ' + (result.actions || 0) + ' 个');
+    // 与顶部「刷新」一致：先列出可恢复渠道，确认后才真正启用。
+    const result = await recoverChannels();
+    if (result.skipped) toast('未执行：' + ({ disabled: '恢复未启用', unconfigured: '未配置连接', busy: '正在检查', mismatch: '地址状态不匹配', 'no-bindings': '还没有绑定渠道', 'server-outdated': '服务端未更新，请重启面板' }[result.skipped] || result.skipped), true);
+    else if (result.actions > 0) toast('恢复检查完成：已启用 ' + result.actions + ' 个渠道');
+    else if (result.declined) toast('已取消启用，保留 ' + result.declined + ' 个渠道为禁用状态');
+    else toast('恢复检查完成：' + (result.checked || 0) + ' 个渠道，无需启用');
   } catch (e) {
     toast('检查失败：' + e.message, true);
   } finally {
