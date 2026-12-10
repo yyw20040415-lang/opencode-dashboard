@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { createGuard, fingerprintOf } = require('./newapi-guard');
+const cc = require('./commandcode');
 const auth = require('./auth');
 
 const PORT = Number(process.env.PORT || 8790);
@@ -30,6 +31,15 @@ const ACCOUNTS_FILE = firstExisting([
 ]);
 const USAGE_URL = 'https://opencode.ai/zen/go/v1/usage';
 const USAGE_TIMEOUT_MS = 9000;
+
+// ---- Command Code（commandcode.ai）账户池与额度客户端 ----
+// 独立文件：不动 OpenCode 插件的 opencode-go-accounts.json。
+const CC_ACCOUNTS_FILE = firstExisting([
+  path.join(HOME, '.config', 'opencode', 'commandcode-accounts.json'),
+  path.join(process.env.USERPROFILE || '', '.config', 'opencode', 'commandcode-accounts.json'),
+]);
+const ccStore = cc.createStore({ file: CC_ACCOUNTS_FILE, fingerprintOf });
+const ccClient = cc.createClient();
 
 function maskKey(k){ return !k ? '****' : (k.length < 8 ? '****' : '...' + k.slice(-4)); }
 function accountLabel(a, i){ return (a.label && String(a.label).replace(/\s+/g,' ').trim()) || ('Account ' + (i+1)); }
@@ -202,6 +212,225 @@ function classifyAccountHealth(row){
   if (lowest.remaining < 10) return { state: 'critical', label: '额度临界', message: windowLabel + '窗口仅剩 ' + lowest.remaining.toFixed(1) + '%' };
   if (lowest.remaining < 20) return { state: 'warning', label: '额度偏低', message: windowLabel + '窗口仅剩 ' + lowest.remaining.toFixed(1) + '%' };
   return { state: 'healthy', label: '正常', message: '远程额度接口可用，三个窗口均正常' };
+}
+
+// ---- Command Code 额度：缓存 / 聚合 / 逐个查询 ----
+const CC_MEMO_MS = 5000;
+const ccCache = { at: 0, value: null, promise: null };
+const ccMemo = new Map();
+
+function ccFetchUsage(apiKey, fresh){
+  const now = Date.now();
+  let entry = ccMemo.get(apiKey);
+  if (!entry){ entry = { at: 0, value: null, promise: null }; ccMemo.set(apiKey, entry); }
+  if (entry.promise) return entry.promise;
+  if (!fresh && entry.value && now - entry.at < CC_MEMO_MS) return Promise.resolve(entry.value);
+  const pending = ccClient.queryUsage(apiKey).then((value) => {
+    entry.value = value;
+    entry.at = Date.now();
+    return value;
+  }).finally(() => { if (entry.promise === pending) entry.promise = null; });
+  entry.promise = pending;
+  return pending;
+}
+
+function ccCacheMatches(cached, meta){
+  if (!cached || !Array.isArray(cached.accounts) || cached.accounts.length !== meta.length) return false;
+  for (let i = 0; i < meta.length; i++){
+    const row = cached.accounts[i];
+    if (!row || row.index !== meta[i].index || row.fingerprint !== meta[i].fingerprint || row.enabled !== meta[i].enabled) return false;
+  }
+  return true;
+}
+
+async function collectCcUsage(opts){
+  const fresh = !!(opts && opts.fresh);
+  const { accounts } = ccStore.load();
+  const meta = ccStore.metaOf(accounts);
+  if (!fresh && ccCache.value && Date.now() - ccCache.at < CC_MEMO_MS && ccCacheMatches(ccCache.value, meta)) return ccCache.value;
+  if (ccCache.promise) return ccCache.promise;
+  const pending = (async () => {
+    const checkedAt = Date.now();
+    const rows = await Promise.all(accounts.map(async (a, i) => {
+      const base = meta[i];
+      if (a.enabled === false){
+        const row = { ...base, index: i, kind: 'disabled', checkedAt, latencyMs: 0 };
+        return { ...row, health: cc.classifyHealth(row) };
+      }
+      const r = await ccFetchUsage(a.apiKey, fresh);
+      const row = r.ok
+        ? { ...base, index: i, kind: 'ok', usage: r.usage, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode }
+        : { ...base, index: i, kind: 'error', error: r.error, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode || null };
+      return { ...row, health: cc.classifyHealth(row) };
+    }));
+    const value = { fetchedAt: checkedAt, accounts: rows, aggregate: cc.aggregateRows(rows, rows.length) };
+    ccCache.value = value;
+    ccCache.at = Date.now();
+    return value;
+  })();
+  ccCache.promise = pending;
+  try { return await pending; } finally { if (ccCache.promise === pending) ccCache.promise = null; }
+}
+
+// 只读上次快照：不请求 Command Code；停用账户永远按停用处理。
+function cachedCcRows(meta){
+  const cached = ccCache.value && Array.isArray(ccCache.value.accounts) ? ccCache.value.accounts : [];
+  const byFingerprint = new Map();
+  for (const row of cached) if (row && row.fingerprint) byFingerprint.set(row.fingerprint, row);
+  let hasSnapshot = false;
+  const rows = meta.map((m, i) => {
+    if (m.enabled === false){
+      const row = { ...m, index: i, kind: 'disabled', checkedAt: 0, latencyMs: 0 };
+      return { ...row, health: cc.classifyHealth(row) };
+    }
+    const hit = byFingerprint.get(m.fingerprint);
+    if (hit && (hit.kind === 'ok' || hit.kind === 'error')){
+      hasSnapshot = true;
+      return { ...hit, ...m, index: i };
+    }
+    const row = { ...m, index: i, kind: 'pending', checkedAt: 0, latencyMs: 0 };
+    return {
+      ...row,
+      health: { state: 'unknown', label: '待刷新', message: '尚未查询；点击「刷新」读取 Command Code 额度' },
+    };
+  });
+  return { rows, hasSnapshot, fetchedAt: hasSnapshot && ccCache.value ? ccCache.value.fetchedAt : 0 };
+}
+
+async function handleCcUsage(res){
+  const value = await collectCcUsage();
+  sendJson(res, 200, {
+    fetchedAt: value.fetchedAt,
+    source: { type: 'remote', endpoint: ccClient.apiBase + cc.API_PATHS.credits },
+    accountsFile: CC_ACCOUNTS_FILE,
+    accounts: value.accounts,
+    aggregate: value.aggregate,
+  });
+}
+
+function handleCcUsageCache(res){
+  const { accounts } = ccStore.load();
+  const meta = ccStore.metaOf(accounts);
+  const snapshot = cachedCcRows(meta);
+  const aggregate = cc.aggregateRows(snapshot.rows, snapshot.rows.length);
+  sendJson(res, 200, {
+    ok: true,
+    cached: snapshot.hasSnapshot,
+    fetchedAt: snapshot.fetchedAt,
+    accounts: snapshot.rows,
+    aggregate,
+    accountsFile: CC_ACCOUNTS_FILE,
+  });
+}
+
+async function handleCcUsageStream(req, res, url){
+  const { accounts } = ccStore.load();
+  const fresh = !!(url && url.searchParams.get('fresh') === '1');
+  const startedAt = Date.now();
+  let closed = false;
+  req.on('close', () => { closed = true; });
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-store, must-revalidate',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  if (res.flushHeaders) res.flushHeaders();
+  const send = (event, data) => {
+    if (closed || res.writableEnded) return;
+    try {
+      res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+    } catch (e) { closed = true; }
+  };
+  const meta = ccStore.metaOf(accounts);
+  send('start', { provider: 'commandcode', accounts: meta, total: accounts.length, startedAt, fresh });
+  try {
+    const cached = !fresh && ccCache.value && (Date.now() - ccCache.at < CC_MEMO_MS) && ccCacheMatches(ccCache.value, meta)
+      ? ccCache.value
+      : null;
+    if (cached){
+      for (const row of cached.accounts) send('account', row);
+      if (!closed) send('done', { fetchedAt: cached.fetchedAt, aggregate: cached.aggregate, accounts: cached.accounts, total: cached.accounts.length });
+      return;
+    }
+    const rows = new Array(accounts.length);
+    await Promise.all(accounts.map(async (a, i) => {
+      const base = meta[i];
+      let row;
+      if (a.enabled === false) {
+        row = { ...base, kind: 'disabled', checkedAt: startedAt, latencyMs: 0 };
+      } else {
+        const r = await ccFetchUsage(a.apiKey, true);
+        row = r.ok
+          ? { ...base, kind: 'ok', usage: r.usage, checkedAt: startedAt, latencyMs: r.latencyMs, statusCode: r.statusCode }
+          : { ...base, kind: 'error', error: r.error, checkedAt: startedAt, latencyMs: r.latencyMs, statusCode: r.statusCode || null };
+      }
+      const full = { ...row, health: cc.classifyHealth(row) };
+      rows[i] = full;
+      send('account', full);
+    }));
+    const aggregate = cc.aggregateRows(rows, rows.length);
+    ccCache.value = { fetchedAt: startedAt, accounts: rows, aggregate };
+    ccCache.at = Date.now();
+    if (!closed) send('done', { fetchedAt: startedAt, aggregate, accounts: rows, total: rows.length });
+  } catch (e) {
+    send('error', { message: String(e.message || e) });
+  } finally {
+    try { res.end(); } catch (e) {}
+  }
+}
+
+async function handleOneCcUsage(req, res, url){
+  const index = Number(url.searchParams.get('index'));
+  const { accounts } = ccStore.load();
+  if (!Number.isInteger(index) || index < 0 || index >= accounts.length){
+    return sendJson(res, 400, { ok: false, error: '账户序号无效' });
+  }
+  const a = accounts[index];
+  const checkedAt = Date.now();
+  const base = ccStore.metaOf([a])[0];
+  base.index = index;
+  let row;
+  if (a.enabled === false){
+    row = { ...base, kind: 'disabled', checkedAt, latencyMs: 0 };
+  } else {
+    const r = await ccFetchUsage(a.apiKey, true);
+    row = r.ok
+      ? { ...base, kind: 'ok', usage: r.usage, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode }
+      : { ...base, kind: 'error', error: r.error, checkedAt, latencyMs: r.latencyMs, statusCode: r.statusCode || null };
+  }
+  const withHealth = { ...row, health: cc.classifyHealth(row) };
+  if ((withHealth.kind === 'ok' || withHealth.kind === 'error') && ccCache.value && Array.isArray(ccCache.value.accounts)){
+    const cached = ccCache.value.accounts[index];
+    if (cached && cached.fingerprint === base.fingerprint){
+      ccCache.value.accounts[index] = withHealth;
+      ccCache.value.aggregate = cc.aggregateRows(ccCache.value.accounts, ccCache.value.accounts.length);
+    }
+  }
+  return sendJson(res, 200, { ok: true, row: withHealth });
+}
+
+async function handleCcAccounts(req, res){
+  if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE'){
+    if (!sameOrigin(req)) return sendJson(res, 403, { error: 'forbidden' });
+    let body;
+    try { body = JSON.parse((await readBody(req)) || '{}'); } catch (e) { return sendJson(res, 400, { error: '无效的请求体' }); }
+    try {
+      if (req.method === 'POST') return sendJson(res, 200, { ok: true, account: await ccStore.add(body) });
+      if (req.method === 'PATCH') return sendJson(res, 200, { ok: true, account: await ccStore.update(body) });
+      const account = await ccStore.remove(body);
+      return sendJson(res, 200, { ok: true, account });
+    } catch (e) {
+      return sendJson(res, 400, { error: String(e.message || e) });
+    }
+  }
+  const data = ccStore.load();
+  return sendJson(res, 200, {
+    source: data.source,
+    exists: data.exists,
+    error: data.error || null,
+    accounts: ccStore.metaOf(data.accounts),
+  });
 }
 
 // ---- http ----
@@ -675,7 +904,12 @@ const server = http.createServer(async (req, res) => {
       return redirectTo(res, '/');
     }
 
-    if (p === '/api/health') return sendJson(res, 200, { ok: true, home: HOME, accountsFile: ACCOUNTS_FILE, accountsExists: fs.existsSync(ACCOUNTS_FILE), source: USAGE_URL, node: process.version, uptime: process.uptime() });
+    if (p === '/api/health') return sendJson(res, 200, { ok: true, home: HOME, accountsFile: ACCOUNTS_FILE, accountsExists: fs.existsSync(ACCOUNTS_FILE), ccAccountsFile: CC_ACCOUNTS_FILE, ccAccountsExists: fs.existsSync(CC_ACCOUNTS_FILE), source: USAGE_URL, ccSource: ccClient.apiBase + cc.API_PATHS.credits, node: process.version, uptime: process.uptime() });
+    if (p === '/api/cc/monitor/cache') return handleCcUsageCache(res);
+    if (p === '/api/cc/monitor/stream') return await handleCcUsageStream(req, res, url);
+    if (p === '/api/cc/monitor/account') return await handleOneCcUsage(req, res, url);
+    if (p === '/api/cc/usage') return await handleCcUsage(res);
+    if (p === '/api/cc/accounts') return await handleCcAccounts(req, res);
     if (p === '/api/monitor/account') return await handleOneUsage(req, res, url);
     if (p === '/api/monitor/cache') return handleUsageCache(res);
     if (p === '/api/monitor/stream') return await handleUsageStream(req, res, url);
@@ -737,6 +971,8 @@ server.listen(PORT, HOST, () => {
   console.log('OpenCode dashboard running at http://' + HOST + ':' + PORT);
   console.log('  accounts file: ' + ACCOUNTS_FILE + (fs.existsSync(ACCOUNTS_FILE) ? '' : '  (missing - add accounts first)'));
   console.log('  remote usage : ' + USAGE_URL);
+  console.log('  cc accounts  : ' + CC_ACCOUNTS_FILE + (fs.existsSync(CC_ACCOUNTS_FILE) ? '' : '  (missing - add Command Code keys first)'));
+  console.log('  cc usage     : ' + ccClient.apiBase + cc.API_PATHS.credits);
   console.log('  newapi guard : ' + guard.configFile);
   if (AUTH_ENABLED) {
     console.log('  login        : 已启用，用户 ' + AUTH_USER + '，会话 ' + SESSION_HOURS + ' 小时');

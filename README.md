@@ -1,6 +1,6 @@
 # OpenCode Go 用量控制台
 
-本地网页面板：手动刷新查看多个 OpenCode Go API Key 的**远程额度**与**健康状态**，并能在网页里直接添加 Key、给每个账户改一个看得懂的名字。还可以把额度恢复到 new-api：手动刷新时，已绑定的渠道在三个窗口都恢复后会弹窗确认，确认后才启用；不会自动禁用渠道。每次手动刷新时，启用的 Key 独立调用 OpenCode 的远程额度接口，停用的 Key 不发请求；因此可以一眼定位正常、额度偏低、窗口限流、无效 Key、订阅权限异常或网络故障的账户。界面为浅色简洁风格，账户卡片按屏幕宽度自动铺满（1080p 下一行 6 个）。
+本地网页面板：手动刷新查看多个 OpenCode Go API Key 的**远程额度**与**健康状态**，并能在网页里直接添加 Key、给每个账户改一个看得懂的名字。同一页面还支持 **Command Code（commandcode.ai）** 账户的 5 小时 / 周滚动窗口与月度信用余额查询。还可以把额度恢复到 new-api：手动刷新时，已绑定的渠道在三个窗口都恢复后会弹窗确认，确认后才启用；不会自动禁用渠道。每次手动刷新时，启用的 Key 独立调用 OpenCode 的远程额度接口，停用的 Key 不发请求；因此可以一眼定位正常、额度偏低、窗口限流、无效 Key、订阅权限异常或网络故障的账户。界面为浅色简洁风格，账户卡片按屏幕宽度自动铺满（1080p 下一行 6 个）。
 
 ## 启动 / 停止
 
@@ -87,17 +87,40 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 - PAT 只保存在本机服务端（`%USERPROFILE%\.config\opencode\newapi-guard.json`，0600），页面只显示掩码；控制台仍只监听 127.0.0.1。自签/内网 CA 可通过 `NEWAPI_CA_FILE` 指定 PEM。
 - 状态文件丢失时不会自动恢复任何渠道（fail closed），手动检查仍会给出候选并要求确认。
 
+## Command Code 额度
+
+在「＋ 添加 Key」弹窗顶部把提供方切到 **Command Code**，粘贴在 commandcode.ai 生成的 API Key 即可。Key 保存在独立文件
+`%USERPROFILE%\.config\opencode\commandcode-accounts.json`，与 OpenCode 的账户池互不影响；页面只显示后 4 位。
+
+- 卡片：5 小时窗口、周窗口各一根「剩余比例」进度条（`windowLimits.fiveHour` / `.weekly` 的 `used` / `cap`），大数字是剩余百分比，
+  下面小字是已用比例（与官方页面同口径：官方显示 63%，小字就是 63%）；悬浮提示里另有"已用 $x / 上限 $y"。
+- 月度一行以美元显示信用余额（`monthlyCredits + purchasedCredits + freeCredits`），下方小字为已用比例；进度条按剩余比例填充。
+- 月度额度池不写死：用 `GET /alpha/usage/summary` 的「本期已花」加上 `credits.monthlyCredits`「剩余」反推
+  （例如已花 $12.70 + 剩余 $57.28 ≈ $70，官方页面显示已用 18%）。所以同一账号换到不同模型、额度池从 $70 变成 $100 时也能自动算对。
+  只有 summary 拿不到时才退回套餐表（Go $10 / GOAT $70 / Pro $30 / Max $150 …）并标注"按套餐名估算"。
+- 套餐与账期来自 `/alpha/billing/subscriptions`。GOAT 首页写"包含最高 $100 额度"，但实际是按模型分配：
+  Ling 3.1 Flash / DeepSeek V4.1 Flash / GLM-5.3 Flash 等是 $100，Tencent Hy3、Qwen 3.8 27B 等是 $70，因此不能用一个固定数字当分母。
+- 团队账号如果订阅接口没返回 `planId`，会自动用 `/alpha/whoami` 取 `orgId` 再查一次订阅。
+- 与 OpenCode 区块一致：只有点顶部「刷新」或单卡 ↻ 才请求远程；整轮刷新用 SSE 逐个返回结果，停用的 Key 不发请求。
+- 健康状态：某个窗口 `exceeded` → 窗口限流（`windowLimits.limited` 在额度正常时也是 `true`，不能作为"已被拦截"的依据）；月度余额为 0 →
+  额度耗尽；最低窗口剩余 < 10% → 额度临界，< 20% → 额度偏低。
+- 这几个 `/alpha` 端点是 Command Code 官方 CLI 自用的内部只读接口，没有公开文档、字段可能变化；解析层按「缺字段即降级」处理，
+  单个窗口缺失不会影响其它窗口。
+
+> Go 套餐本身不含 Provider API 访问权，但额度查询只取决于 Key 是否有效；Key 无效时卡片会显示 401 并给出说明。
+
 ## 数据来源
 
 | 区块 | 来源 | 说明 |
 |---|---|---|
 | 账户额度与健康状态 | `GET https://opencode.ai/zen/go/v1/usage`（每个 Key 独立远程查询） | 5 小时 / 本周 / 本月剩余百分比、重置时间、HTTP 状态、延迟、Key 健康分类和故障原因 |
+| Command Code 额度 | `GET https://api.commandcode.ai/alpha/billing/credits` + `/alpha/billing/subscriptions` + `/alpha/usage/summary`（必要时 `/alpha/whoami`） | 5 小时 / 周滚动窗口、月度信用余额、本期已花、套餐与账期 |
 
 ## 刷新方式
 
 **手动模式**：页面打开时只读取服务端上一次快照，不会自动刷新，也不会在后台定时巡检；只有点击顶部「刷新」、单卡右上角 ↻，或设置里的「立即检查恢复」才会请求接口。
 
-- 顶部「刷新」：强制实时查询所有启用的 Key；已停用的 Key 由服务端直接跳过，不发请求。控制台使用 SSE（`/api/monitor/stream?fresh=1`）逐个返回账户结果，每个账户一完成就立即更新对应卡片和表格行；整轮完成后会顺带做一轮恢复检查：先列出额度已恢复的绑定渠道，弹窗确认后才启用。
+- 顶部「刷新」：强制实时查询所有启用的 Key；已停用的 Key 由服务端直接跳过，不发请求。控制台使用 SSE（`/api/monitor/stream?fresh=1`）逐个返回账户结果，每个账户一完成就立即更新对应卡片和表格行；整轮完成后会顺带做一轮恢复检查：先列出额度已恢复的绑定渠道，弹窗确认后才启用。Command Code 区块同样在点「刷新」时并行刷新（`/api/cc/monitor/stream?fresh=1`）。
 - 单卡 ↻：只实时查询该账户，更新后写回共享快照；停用账户不显示该按钮。
 - 账户状态：卡片上的「账户启用 / 账户停用」按钮可直接切换；停用后不再请求该 Key，也不参与渠道恢复。
 - 设置里的「立即检查恢复」：按当前额度快照列出已恢复的渠道，确认后启用；不会禁用任何渠道。
@@ -107,6 +130,7 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 ## 文件
 
 - `server.js` — 零依赖 Node 服务（读 Key、远程查额度与健康状态、提供添加 / 重命名 / 删除 Key 与渠道恢复接口）
+- `commandcode.js` — Command Code 额度客户端与独立账户池（`/alpha` 接口解析、健康分类、账户文件读写）
 - `auth.js` — 登录支持（scrypt 密码哈希、HMAC 会话、登录节流；`node auth.js hash/secret` 生成配置值）
 - `newapi-guard.js` — 渠道恢复模块（new-api 客户端、绑定、手动恢复状态机、持久化）
 - `public/` — 前端（`index.html` / `login.html` / `styles.css` / `app.js`）
@@ -131,6 +155,13 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 - `GET  /api/monitor/cache` 只读上一次快照，不请求 OC / new-api；停用账户直接标记为停用，未查询过的账户标记为待刷新
 - `GET  /api/monitor/stream` 同一份数据的 SSE 流：默认优先返回共享快照；加 `?fresh=1` 强制实时查询启用的 Key 并逐个推送结果，最后发聚合
 - `GET  /api/monitor/account?index=N` 实时查询一个账户的额度与健康状态，并更新共享快照（卡片右上角刷新；停用账户不发请求）
+- `GET  /api/cc/monitor/cache` Command Code 额度快照（只读，不请求远程）
+- `GET  /api/cc/monitor/stream` Command Code SSE 流；`?fresh=1` 强制实时查询启用的 Key
+- `GET  /api/cc/monitor/account?index=N` 实时查询一个 Command Code 账户
+- `GET  /api/cc/accounts` Command Code 账户列表（密钥仅后 4 位）
+- `POST /api/cc/accounts` 添加 Command Code 账户 `{ apiKey, label? }`
+- `PATCH /api/cc/accounts` 重命名或切换启用状态 `{ index, label?, enabled?, keyHint? }`
+- `DELETE /api/cc/accounts` 删除 Command Code 账户 `{ index, keyHint? }`
 - `GET  /api/accounts` 账户列表（密钥仅后 4 位）
 - `POST /api/accounts` 添加账户 `{ apiKey, label?, role? }`
 - `PATCH /api/accounts` 重命名账户或切换账户启用状态 `{ index, label?, enabled?, keyHint? }`（`label` 为空则恢复默认名；`enabled:false` 后不再请求该 Key）
@@ -150,6 +181,7 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 
 - 服务仅监听 `127.0.0.1`，不对外暴露；接口不带 CORS 通配，且写接口校验同源，其他网站无法读取或写入本地面板。
 - API Key 只在本机由本服务直接发往 `opencode.ai` 查询额度，只落盘到本机账户文件（权限 0600），前端仅显示后 4 位。
+- Command Code Key 同样只在本机发往 `api.commandcode.ai`，只落盘到本机 `commandcode-accounts.json`（0600），前端仅显示后 4 位。
 - 面板不读取 OpenCode 本机数据库；每次刷新都由本机服务直接向 OpenCode 远程额度接口查询各 Key。
 - 渠道恢复使用管理员 PAT 调用 new-api 的渠道读取 / 状态接口，只保存本机、只显示掩码；new-api 地址非 localhost 时必须 HTTPS。
 

@@ -367,3 +367,22 @@ select.input{appearance:none;cursor:pointer;background-image:linear-gradient(45d
 }
 
 [hidden]{display:none !important}
+
+/* ---------- provider tabs（添加 Key 弹窗） ---------- */
+.prov-tabs{display:flex;gap:4px;padding:3px;background:#f2f3f5;border:1px solid var(--line);border-radius:9px;margin-bottom:16px;width:max-content;max-width:100%}
+.prov-tab{appearance:none;border:0;background:none;font:inherit;font-size:12px;font-weight:600;color:var(--muted);padding:5px 12px;border-radius:7px;cursor:pointer;transition:background .15s,color .15s,box-shadow .15s;white-space:nowrap}
+.prov-tab:hover{color:var(--ink)}
+.prov-tab.active{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(16,24,40,.14)}
+.prov-tab:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+
+/* ---------- Command Code 卡片 ---------- */
+#ccAccountCards .win{grid-template-columns:38px minmax(18px,1fr) 56px auto}
+#ccAccountCards .win-val{display:flex;flex-direction:column;align-items:flex-end;line-height:1.25}
+.win-pct{font-style:normal;font-family:var(--ui);font-size:9px;font-weight:500;letter-spacing:0;color:var(--faint);white-space:nowrap}
+#ccAggCards .agg .v{font-size:30px}
+#ccAggCards .agg .k .note{font-size:10.5px}
+@media(max-width:620px){
+  #ccAggCards .agg .v{font-size:26px}
+  .prov-tabs{width:100%;justify-content:space-between}
+  .prov-tab{flex:1}
+}

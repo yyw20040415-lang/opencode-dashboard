@@ -23,6 +23,14 @@
 })();
 // 手动刷新模式：页面不自动轮询；只有点击「刷新」或单卡 ↻ 才会请求远程接口。
 let state = { usage: null, partial: null };
+let ccState = { usage: null, partial: null };
+let ccCardSignature = '';
+let ccTableSignature = '';
+let ccRefreshSeq = 0;
+let ccActiveController = null;
+let ccEditingIndex = -1;
+let ccPendingCardRows = new Map();
+let modalProvider = 'go';
 let guardStatus = null;
 let guardChannels = [];
 let guardOpen = false;
@@ -100,7 +108,7 @@ function renderAggCards(agg){
   }
 }
 
-function renderHealthCards(health){
+function renderHealthCards(health, selector){
   const defs = [
     ['正常', health.healthy || 0, '远程接口可用，三个窗口均正常', 'ok'],
     ['需关注', health.warning || 0, '有窗口剩余低于 20%', 'warn'],
@@ -109,7 +117,7 @@ function renderHealthCards(health){
     ['停用', health.disabled || 0, '主动跳过远程检查', 'off']
   ];
   if (health.unknown) defs.splice(4, 0, ['待刷新', health.unknown, '尚未查询，点击「刷新」读取远程额度', 'off']);
-  const wrap = $('#healthCards'); wrap.innerHTML = '';
+  const wrap = $(selector || '#healthCards'); if (!wrap) return; wrap.innerHTML = '';
   for (const [label, value, note, cls] of defs){
     const node = el('div', 'stat health-stat ' + cls, '<div class="k">' + label + '</div><div class="v">' + value + '</div>');
     node.title = note;
@@ -612,7 +620,10 @@ async function loadHealth(){
   try {
     const r = await fetch('/api/health', { cache: 'no-store' });
     const h = await r.json();
-    $('#paths').textContent = '账户文件：' + h.accountsFile + ' · 数据来源：远程 OpenCode 额度接口';
+    const parts = ['账户文件：' + h.accountsFile];
+    if (h.ccAccountsFile) parts.push('Command Code 账户文件：' + h.ccAccountsFile);
+    parts.push('数据来源：远程 OpenCode / Command Code 额度接口');
+    $('#paths').textContent = parts.join(' · ');
   } catch (e) {}
 }
 function renderSnapshot(accounts, aggregate, fetchedAt){
@@ -750,10 +761,11 @@ async function refreshAll(){
     }
   }
 }
-$('#refreshBtn').addEventListener('click', refreshAll);
+$('#refreshBtn').addEventListener('click', () => { refreshAll(); refreshCcAll(); });
 loadHealth();
 loadGuardStatus();
 loadSnapshot();
+loadCcSnapshot();
 
 /* ---------- add-key modal ---------- */
 const mask = $('#modalMask');
@@ -761,19 +773,24 @@ const formMsg = $('#formMsg');
 function setMsg(text, kind){ formMsg.textContent = text || ''; formMsg.className = 'form-msg' + (kind ? ' ' + kind : ''); }
 async function loadExisting(){
   const list = $('#existingList');
+  const isCc = modalProvider === 'cc';
   try {
-    const r = await fetch('/api/accounts', { cache: 'no-store' });
+    const r = await fetch(isCc ? '/api/cc/accounts' : '/api/accounts', { cache: 'no-store' });
     const d = await r.json();
     const accts = d.accounts || [];
     $('#existingCount').textContent = '(' + accts.length + ')';
     list.innerHTML = '';
-    if (!accts.length) { list.appendChild(el('div', 'ex-empty', '还没有 Key，添加后会显示在这里。')); return; }
+    if (!accts.length) { list.appendChild(el('div', 'ex-empty', isCc ? '还没有 Command Code Key，添加后会显示在这里。' : '还没有 Key，添加后会显示在这里。')); return; }
     for (const a of accts){
       const row = el('div', 'ex-item');
-      const role = a.role === 'overage_fallback' ? '<span class="role-tag overage">超额兜底</span>' : '<span class="role-tag">主账户</span>';
+      const role = isCc ? '<span class="role-tag">Command Code</span>'
+        : (a.role === 'overage_fallback' ? '<span class="role-tag overage">超额兜底</span>' : '<span class="role-tag">主账户</span>');
       row.innerHTML = '<span class="idx">' + pad2(a.index + 1) + '</span><span class="nm" title="' + esc(a.label) + '">' + esc(a.label) + '</span>' + (a.enabled ? '' : '<span class="role-tag">停用</span>') + role + '<span class="kh">' + esc(a.keyHint) + '</span>'
         + '<button class="btn ex-del" type="button" title="从账户池删除该 Key">删除</button>';
-      row.querySelector('.ex-del').addEventListener('click', (e) => deleteAccount(a, e.currentTarget));
+      row.querySelector('.ex-del').addEventListener('click', (e) => {
+        if (isCc) deleteCcAccount(a, e.currentTarget);
+        else deleteAccount(a, e.currentTarget);
+      });
       list.appendChild(row);
     }
   } catch (e) {
@@ -823,13 +840,12 @@ function setDeleteBusy(busy){
 }
 function openModal(){
   mask.hidden = false;
-  setMsg('');
   $('#accKey').value = '';
   $('#accLabel').value = '';
   $('#accRole').value = 'primary';
   $('#accKey').type = 'password';
   $('#toggleKey').textContent = '显示';
-  loadExisting();
+  setModalProvider('go');
   setTimeout(() => $('#accKey').focus(), 50);
 }
 function closeModal(){ mask.hidden = true; }
@@ -837,6 +853,7 @@ async function saveAccount(){
   const apiKey = $('#accKey').value.trim(), label = $('#accLabel').value.trim(), role = $('#accRole').value;
   if (!apiKey) { setMsg('请先粘贴 API Key。', 'err'); $('#accKey').focus(); return; }
   if (/\s/.test(apiKey)) { setMsg('API Key 不应包含空格，请检查。', 'err'); return; }
+  if (modalProvider === 'cc') return saveCcAccount(apiKey, label);
   const btn = $('#saveBtn'), old = btn.textContent;
   btn.disabled = true; btn.textContent = '保存中…'; setMsg('');
   try {
@@ -1313,6 +1330,622 @@ $('#guardCheckNow').addEventListener('click', async () => {
     btn.disabled = false;
     btn.textContent = old;
   }
+});
+
+/* ---------- Command Code 额度 ---------- */
+function fmtMoney(n){
+  if (n == null || !Number.isFinite(Number(n))) return '--';
+  const v = Number(n);
+  return (v < 0 ? '-$' : '$') + Math.abs(v).toFixed(2);
+}
+
+function computeCcAggregate(rows, total){
+  const agg = { fiveHour: 0, weekly: 0, fiveHourCount: 0, weeklyCount: 0, monthlyRemaining: 0, withBalance: 0, okAccounts: 0, totalAccounts: total, health: { healthy: 0, warning: 0, critical: 0, error: 0, disabled: 0, unknown: 0 } };
+  for (const row of rows){
+    if (!row) continue;
+    if (row.health && Object.prototype.hasOwnProperty.call(agg.health, row.health.state)) agg.health[row.health.state] += 1;
+    if (row.kind !== 'ok') continue;
+    agg.okAccounts += 1;
+    const usage = row.usage || {};
+    if (usage.fiveHour && usage.fiveHour.percentLeft != null){ agg.fiveHour += usage.fiveHour.percentLeft; agg.fiveHourCount += 1; }
+    if (usage.weekly && usage.weekly.percentLeft != null){ agg.weekly += usage.weekly.percentLeft; agg.weeklyCount += 1; }
+    if (usage.monthly && usage.monthly.remaining != null){
+      agg.monthlyRemaining += usage.monthly.remaining;
+      if (usage.monthly.remaining > 0) agg.withBalance += 1;
+    }
+  }
+  agg.monthlyRemaining = Math.round(agg.monthlyRemaining * 100) / 100;
+  return agg;
+}
+
+function renderCcAggCards(agg, accounts){
+  const wrap = $('#ccAggCards'); if (!wrap) return;
+  const ok = Number(agg.okAccounts) || 0;
+  const none = ok === 0;
+  wrap.innerHTML = '';
+  const windowCard = (label, sum, count) => {
+    // 服务端聚合的是「剩余百分比之和」，直接平均就是剩余口径。
+    const avgLeft = count ? Math.max(0, Math.min(100, sum / count)) : 0;
+    const div = el('div', 'agg');
+    div.innerHTML = '<div class="k"><span>' + label + '</span></div>'
+      + '<div class="v' + (none ? ' loading' : '') + '">' + (none ? '--' : fmtPct(avgLeft)) + '<span class="suffix">平均剩余</span></div>'
+      + '<div class="bar"><i style="width:' + (none ? 0 : avgLeft) + '%"></i></div>';
+    return div;
+  };
+  wrap.appendChild(windowCard('5 小时窗口', Number(agg.fiveHour) || 0, Number(agg.fiveHourCount) || 0));
+  wrap.appendChild(windowCard('本周窗口', Number(agg.weekly) || 0, Number(agg.weeklyCount) || 0));
+
+  let usedSum = 0, usedCount = 0;
+  for (const row of (accounts || [])){
+    if (!row || row.kind !== 'ok' || !row.usage || !row.usage.monthly) continue;
+    const m = row.usage.monthly;
+    const pool = Number(m.poolCredits);
+    if (m.usedPercent != null){
+      usedSum += Math.max(0, Math.min(100, m.usedPercent));
+      usedCount += 1;
+    } else if (m.remaining != null && pool > 0){
+      usedSum += Math.max(0, Math.min(100, (1 - m.remaining / pool) * 100));
+      usedCount += 1;
+    }
+  }
+  const avgMonthUsed = usedCount ? usedSum / usedCount : null;
+  const avgMonthLeft = avgMonthUsed == null ? null : Math.max(0, Math.min(100, 100 - avgMonthUsed));
+  const total = Number(agg.monthlyRemaining) || 0;
+  const withBalance = Number(agg.withBalance) || 0;
+  const barWidth = avgMonthLeft != null ? avgMonthLeft : (ok ? Math.min(100, withBalance / ok * 100) : 0);
+  const note = avgMonthLeft != null ? ('平均剩余 ' + fmtPct(avgMonthLeft)) : (withBalance + '/' + ok + ' 个账户有余额');
+  const money = el('div', 'agg');
+  money.innerHTML = '<div class="k"><span>月度信用余额</span><span class="note">' + note + '</span></div>'
+    + '<div class="v' + (none ? ' loading' : '') + '">' + (none ? '--' : fmtMoney(total)) + '<span class="suffix">合计剩余</span></div>'
+    + '<div class="bar"><i style="width:' + barWidth + '%"></i></div>';
+  wrap.appendChild(money);
+}
+
+function ccWindowRow(label, win){
+  if (!win){
+    return '<div class="win"><span class="win-lab">' + label + '</span>'
+      + '<span class="wbar"><i style="width:0"></i></span><span class="win-val">--</span><span class="win-rst"></span></div>';
+  }
+  const used = win.percentUsed;
+  const left = win.percentLeft;
+  const limited = win.exceeded === true;
+  const width = left == null ? 0 : Math.max(0, Math.min(100, left));
+  const barCls = limited ? 'red' : remainingClass(left == null ? 100 : left);
+  const tip = label + '窗口：剩余 ' + (left == null ? '--' : fmtPct(left))
+    + (used == null ? '' : '，已用 ' + fmtPct(used) + '（$' + (Number(win.used) || 0).toFixed(2) + ' / $' + (Number(win.cap) || 0).toFixed(2) + '）')
+    + (win.resetAt ? '，' + fmtResetFull(win.resetAt) + ' 重置' : '');
+  const sub = used == null ? '' : '<i class="win-pct">已用 ' + fmtPct(used) + '</i>';
+  return '<div class="win' + (limited ? ' limited' : '') + (left != null && left <= 0 ? ' zero' : '') + '" title="' + esc(tip) + '">'
+    + '<span class="win-lab">' + label + '</span>'
+    + '<span class="wbar"><i class="' + barCls + '" style="width:' + width + '%"></i></span>'
+    + '<span class="win-val">' + (left == null ? '--' : fmtPct(left)) + sub + '</span>'
+    + '<span class="win-rst">' + (limited ? '限流' : esc(shortReset(win.resetAt))) + '</span>'
+    + '</div>';
+}
+
+function ccMonthlyRow(monthly){
+  if (!monthly){
+    return '<div class="win cc-win-money"><span class="win-lab">月度</span>'
+      + '<span class="wbar"><i style="width:0"></i></span><span class="win-val">--</span><span class="win-rst"></span></div>';
+  }
+  const remaining = monthly.remaining;
+  const pool = Number(monthly.poolCredits) > 0 ? Number(monthly.poolCredits) : null;
+  const usedPct = monthly.usedPercent != null
+    ? Math.max(0, Math.min(100, monthly.usedPercent))
+    : ((remaining != null && pool) ? Math.max(0, Math.min(100, (1 - remaining / pool) * 100)) : null);
+  const leftPct = usedPct == null ? null : Math.max(0, Math.min(100, 100 - usedPct));
+  const spent = monthly.spent;
+  const plan = monthly.planLabel || '';
+  const rst = shortReset(monthly.periodEnd) || plan;
+  const tip = '月度：剩余 ' + (leftPct == null ? '--' : fmtPct(leftPct))
+    + '（余额 ' + fmtMoney(remaining) + (usedPct == null ? '' : '，已用 ' + fmtPct(usedPct)) + '）'
+    + (spent != null ? ' · 本期已花 $' + Number(spent).toFixed(2) : '')
+    + (plan ? ' · 套餐 ' + plan : '')
+    + (monthly.poolSource === 'summary' ? ' · 月池按接口已花+剩余推算' : monthly.poolSource === 'plan-table' ? ' · 额度按套餐名估算' : '')
+    + (monthly.periodEnd ? ' · 账期至 ' + fmtResetFull(monthly.periodEnd) : '');
+  return '<div class="win cc-win-money' + (remaining != null && remaining <= 0 ? ' zero' : '') + '" title="' + esc(tip) + '">'
+    + '<span class="win-lab">月度</span>'
+    + '<span class="wbar"><i class="' + (leftPct == null ? '' : remainingClass(leftPct)) + '" style="width:' + (leftPct == null ? 0 : leftPct) + '%"></i></span>'
+    + '<span class="win-val">' + fmtMoney(remaining) + '<i class="win-pct">已用 ' + (usedPct == null ? '--' : fmtPct(usedPct)) + '</i></span>'
+    + '<span class="win-rst">' + esc(rst) + '</span>'
+    + '</div>';
+}
+
+function renderCcAccount(a){
+  const h = a.health || {};
+  const accountDisabled = a.enabled === false || a.kind === 'disabled';
+  const accountState = '<button class="acct-account-state ' + (accountDisabled ? 'off' : 'on') + '" type="button" data-index="' + a.index + '" title="'
+    + (accountDisabled ? '点击启用该账户，恢复额度查询' : '点击停用该账户，停止额度查询') + '">'
+    + (accountDisabled ? '账户停用' : '账户启用') + '</button>';
+  const planLabelText = (a.usage && a.usage.monthly && a.usage.monthly.planLabel) ? a.usage.monthly.planLabel : '';
+  const planTag = planLabelText ? '<span class="role-tag">' + esc(planLabelText) + '</span>' : '';
+  let body;
+  if (a.kind === 'disabled'){
+    body = '<div class="acct-note">此 Key 已停用，未调用远程接口。</div>';
+  } else if (a.kind === 'pending'){
+    body = '<div class="acct-note">尚未查询，点击「刷新」读取 Command Code 额度。</div>';
+  } else if (a.kind === 'error'){
+    body = '<div class="acct-note badge-err">' + esc(h.message || a.error || '远程检查失败') + '</div>';
+  } else {
+    body = '<div class="wins">' + ccWindowRow('5 小时', a.usage && a.usage.fiveHour)
+      + ccWindowRow('本周', a.usage && a.usage.weekly)
+      + ccMonthlyRow(a.usage && a.usage.monthly) + '</div>';
+  }
+  const alert = h.state === 'critical' || h.state === 'error';
+  const card = el('article', 'acct acct-' + (h.state || 'disabled') + (alert ? ' noquota' : ''));
+  card.dataset.index = a.index;
+  card.dataset.enabled = accountDisabled ? '0' : '1';
+  const refreshBtn = accountDisabled ? ''
+    : '<button class="acct-refresh" type="button" data-index="' + a.index + '" title="单独刷新此账户（只查这一个 Key）" aria-label="单独刷新 ' + esc(a.label) + '">'
+      + '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 6.2A5.4 5.4 0 1 0 13.6 9.4"/><path d="M13.4 2.8v3.6H9.8"/></svg>'
+      + '</button>';
+  card.innerHTML = '<div class="acct-head">'
+    + '<span class="idx">' + pad2(a.index + 1) + '</span>'
+    + '<div class="nm-wrap"><button class="nm-btn" type="button" data-index="' + a.index + '" title="重命名" aria-label="重命名 ' + esc(a.label) + '">' + esc(a.label) + '</button></div>'
+    + refreshBtn
+    + '<span class="health-tag ' + healthClass(h.state) + '">' + esc(healthLabel(h)) + '</span>'
+    + '</div>'
+    + '<div class="acct-meta"><span class="keyhint">' + esc(a.keyHint) + '</span>' + planTag + accountState + '<span class="nm-hint">重命名</span></div>'
+    + body;
+  return card;
+}
+
+function ccPlaceholderCard(meta){
+  const disabled = meta.enabled === false;
+  const card = el('article', 'acct ' + (disabled ? 'acct-disabled' : 'acct-loading'));
+  card.dataset.index = meta.index;
+  card.dataset.enabled = disabled ? '0' : '1';
+  card.innerHTML = '<div class="acct-head">'
+    + '<span class="idx">' + pad2(meta.index + 1) + '</span>'
+    + '<div class="nm-wrap"><span class="nm-static" title="' + esc(meta.label) + '">' + esc(meta.label) + '</span></div>'
+    + '<span class="health-tag off">' + (disabled ? '已停用' : '检查中') + '</span>'
+    + '</div>'
+    + '<div class="acct-meta"><span class="keyhint">' + esc(meta.keyHint) + '</span></div>'
+    + '<div class="acct-note">' + (disabled ? '此 Key 已停用，未调用远程接口。' : '正在读取 Command Code 额度…') + '</div>';
+  return card;
+}
+
+function renderCcMonitor(accounts, health, fetchedAt){
+  renderHealthCards(health, '#ccHealthCards');
+  const meta = $('#ccMonitorMeta');
+  if (meta) meta.textContent = fetchedAt ? ('上次远程检查：' + fmtChecked(fetchedAt)) : '尚未查询，点击「刷新」开始';
+  const body = $('#ccMonitorBody'), empty = $('#ccMonitorEmpty');
+  if (!body) return;
+  body.innerHTML = '';
+  if (!accounts.length){
+    if (empty){ empty.hidden = false; empty.textContent = '添加 Command Code Key 后，点击「刷新」查看远程检查结果。'; }
+    ccTableSignature = '';
+    return;
+  }
+  if (empty) empty.hidden = true;
+  const frag = document.createDocumentFragment();
+  for (const a of accounts) frag.appendChild(monitorRow(a));
+  body.appendChild(frag);
+  ccTableSignature = accounts.map((a) => a.index + ':' + a.fingerprint + ':' + (a.kind === 'disabled' || a.enabled === false ? '0' : '1')).join('|');
+}
+
+function ccAccountSig(meta){
+  return meta.map((m) => m.index + ':' + m.fingerprint + ':' + (m.enabled === false ? '0' : '1')).join('|');
+}
+
+function ensureCcCards(meta){
+  const wrap = $('#ccAccountCards'); if (!wrap) return;
+  const sig = ccAccountSig(meta);
+  if (!meta.length){
+    wrap.innerHTML = '';
+    wrap.appendChild(el('div', 'empty', '还没有 Command Code Key。点右上角「＋ 添加 Key」并选择 Command Code 添加。'));
+    ccCardSignature = '';
+    return;
+  }
+  if (ccCardSignature === sig && wrap.querySelectorAll('.acct').length === meta.length) return;
+  wrap.innerHTML = '';
+  for (const m of meta) wrap.appendChild(ccPlaceholderCard(m));
+  ccCardSignature = sig;
+}
+
+function ensureCcTable(meta){
+  const body = $('#ccMonitorBody'), empty = $('#ccMonitorEmpty');
+  if (!body) return;
+  if (!meta.length){
+    body.innerHTML = '';
+    if (empty){ empty.hidden = false; empty.textContent = '添加 Command Code Key 后，点击「刷新」查看远程检查结果。'; }
+    ccTableSignature = '';
+    return;
+  }
+  if (empty) empty.hidden = true;
+  const sig = ccAccountSig(meta);
+  if (ccTableSignature === sig && body.querySelectorAll('tr').length === meta.length) return;
+  body.innerHTML = '';
+  for (const m of meta) body.appendChild(placeholderRow(m));
+  ccTableSignature = sig;
+}
+
+function replaceCcCard(row){
+  if (ccEditingIndex === row.index){ ccPendingCardRows.set(row.index, row); return; }
+  const wrap = $('#ccAccountCards'); if (!wrap) return;
+  const empty = wrap.querySelector('.empty');
+  if (empty) empty.remove();
+  const card = renderCcAccount(row);
+  const old = wrap.querySelector('.acct[data-index="' + row.index + '"]');
+  if (old){ old.replaceWith(card); return; }
+  const next = [...wrap.querySelectorAll('.acct')].find((node) => Number(node.dataset.index) > row.index);
+  wrap.insertBefore(card, next || null);
+}
+
+function replaceCcRow(row){
+  const body = $('#ccMonitorBody'); if (!body) return;
+  const empty = $('#ccMonitorEmpty');
+  if (empty) empty.hidden = true;
+  const tr = monitorRow(row);
+  const old = body.querySelector('tr[data-index="' + row.index + '"]');
+  if (old){ old.replaceWith(tr); return; }
+  const next = [...body.querySelectorAll('tr')].find((node) => Number(node.dataset.index) > row.index);
+  body.insertBefore(tr, next || null);
+}
+
+function ccStartStream(payload){
+  const meta = payload.accounts || [];
+  const total = Number(payload.total) || meta.length;
+  ccState.partial = { startedAt: payload.startedAt || Date.now(), total, meta, rows: new Array(total), received: 0 };
+  ensureCcCards(meta);
+  ensureCcTable(meta);
+  document.querySelectorAll('#ccAccountCards .acct:not(.acct-loading):not(.acct-disabled)').forEach((node) => node.classList.add('checking'));
+  const q = $('#ccQuotaMeta'); if (q) q.textContent = total ? ('正在检查 0/' + total + ' …') : '';
+  const m = $('#ccMonitorMeta'); if (m) m.textContent = total ? '正在检查…' : '';
+}
+
+function ccApplyAccount(row){
+  const p = ccState.partial;
+  if (!p) return;
+  const idx = Number(row.index);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= p.total) return;
+  if (!p.rows[idx]) p.received += 1;
+  p.rows[idx] = row;
+  if (p.meta[idx]){ p.meta[idx].label = row.label; p.meta[idx].keyHint = row.keyHint; }
+  replaceCcCard(row);
+  replaceCcRow(row);
+  const q = $('#ccQuotaMeta'); if (q) q.textContent = '正在检查 ' + p.received + '/' + p.total + ' …';
+  const m = $('#ccMonitorMeta'); if (m) m.textContent = '正在检查 ' + p.received + '/' + p.total;
+}
+
+function ccFinishStream(payload){
+  const p = ccState.partial;
+  const accounts = payload.accounts || (p ? p.rows.filter(Boolean) : []);
+  const aggregate = payload.aggregate || computeCcAggregate(accounts, accounts.length);
+  const usage = { fetchedAt: payload.fetchedAt || Date.now(), accounts, aggregate };
+  ccState.usage = usage;
+  for (const row of accounts){
+    const card = document.querySelector('#ccAccountCards .acct[data-index="' + row.index + '"]');
+    if (!card || card.classList.contains('acct-loading') || card.classList.contains('acct-disabled')) replaceCcCard(row);
+    const tr = document.querySelector('#ccMonitorBody tr[data-index="' + row.index + '"]');
+    if (!tr || tr.dataset.loading === '1') replaceCcRow(row);
+  }
+  document.querySelectorAll('#ccAccountCards .acct.checking').forEach((node) => node.classList.remove('checking'));
+  renderCcAggCards(aggregate, accounts);
+  const q = $('#ccQuotaMeta');
+  if (q) q.textContent = accounts.length ? (accounts.length + ' 个 Key，更新于 ' + new Date(usage.fetchedAt).toLocaleTimeString('zh-CN')) : '';
+  renderCcMonitor(accounts, aggregate.health, usage.fetchedAt);
+  ccState.partial = null;
+  for (const [idx, row] of [...ccPendingCardRows]){
+    if (idx === ccEditingIndex) continue;
+    ccPendingCardRows.delete(idx);
+    replaceCcCard(row);
+  }
+}
+
+async function loadCcUsage(signal, seq, fresh){
+  const url = '/api/cc/monitor/stream' + (fresh ? '?fresh=1' : '');
+  const res = await fetch(url, { cache: 'no-store', signal });
+  if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let sawDone = false;
+  while (true){
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r/g, '');
+    let cut;
+    while ((cut = buffer.indexOf('\n\n')) >= 0){
+      const raw = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      if (seq !== ccRefreshSeq) return false;
+      const evt = parseSse(raw);
+      if (!evt) continue;
+      if (evt.event === 'start') ccStartStream(evt.data);
+      else if (evt.event === 'account') ccApplyAccount(evt.data);
+      else if (evt.event === 'done'){ ccFinishStream(evt.data); sawDone = true; }
+      else if (evt.event === 'error') throw new Error(evt.data && evt.data.message ? evt.data.message : 'Command Code 远程检查失败');
+    }
+  }
+  return sawDone;
+}
+
+function renderCcSnapshot(accounts, aggregate, fetchedAt){
+  const agg = aggregate || computeCcAggregate(accounts, accounts.length);
+  ccState.partial = null;
+  ccState.usage = { fetchedAt: fetchedAt || 0, accounts, aggregate: agg };
+  const wrap = $('#ccAccountCards');
+  if (wrap){
+    wrap.innerHTML = '';
+    if (!accounts.length){
+      wrap.appendChild(el('div', 'empty', '还没有 Command Code Key。点右上角「＋ 添加 Key」并选择 Command Code 添加。'));
+      ccCardSignature = '';
+    } else {
+      for (const row of accounts) wrap.appendChild(renderCcAccount(row));
+      ccCardSignature = ccAccountSig(accounts);
+    }
+  }
+  const q = $('#ccQuotaMeta');
+  if (q) q.textContent = accounts.length
+    ? (accounts.length + ' 个 Key，' + (fetchedAt ? '上次更新于 ' + new Date(fetchedAt).toLocaleTimeString('zh-CN') : '尚未查询'))
+    : '';
+  renderCcAggCards(agg, accounts);
+  renderCcMonitor(accounts, agg.health, fetchedAt || 0);
+}
+
+async function loadCcSnapshot(){
+  if (ccState.partial) return null;
+  try {
+    const res = await fetch('/api/cc/monitor/cache', { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    if (ccState.partial) return null;
+    renderCcSnapshot(data.accounts || [], data.aggregate || null, data.fetchedAt || 0);
+    return data;
+  } catch (e) {
+    console.error('cc snapshot', e);
+    return null;
+  }
+}
+
+async function refreshCcAll(){
+  const seq = ++ccRefreshSeq;
+  if (ccActiveController) ccActiveController.abort();
+  const controller = new AbortController();
+  ccActiveController = controller;
+  try {
+    const ok = await loadCcUsage(controller.signal, seq, true);
+    if (seq !== ccRefreshSeq) return;
+    if (!ok){
+      ccState.partial = null;
+      document.querySelectorAll('#ccAccountCards .acct.checking').forEach((node) => node.classList.remove('checking'));
+      const q = $('#ccQuotaMeta'); if (q) q.textContent = 'Command Code 刷新失败，点击「刷新」重试';
+    }
+  } catch (e) {
+    if (e.name === 'AbortError' || seq !== ccRefreshSeq) return;
+    console.error('cc monitor', e);
+    ccState.partial = null;
+    document.querySelectorAll('#ccAccountCards .acct.checking').forEach((node) => node.classList.remove('checking'));
+    const q = $('#ccQuotaMeta'); if (q) q.textContent = 'Command Code 刷新失败：' + e.message;
+  } finally {
+    if (ccActiveController === controller) ccActiveController = null;
+  }
+}
+
+function ccFindAccount(index){
+  if (ccState.partial && ccState.partial.rows[index]) return ccState.partial.rows[index];
+  return ((ccState.usage && ccState.usage.accounts) || []).find((a) => a.index === index);
+}
+
+function ccApplyLabel(acct, label){
+  acct.label = label;
+  const card = document.querySelector('#ccAccountCards .acct[data-index="' + acct.index + '"]');
+  if (card){
+    const btn = card.querySelector('.nm-btn');
+    if (btn){ btn.textContent = label; btn.setAttribute('aria-label', '重命名 ' + label); }
+  }
+  const cell = document.querySelector('#ccMonitorBody tr[data-index="' + acct.index + '"] .tt > span:first-child');
+  if (cell) cell.textContent = label;
+}
+
+function ccApplyPendingCard(index){
+  const row = ccPendingCardRows.get(index);
+  if (!row) return;
+  ccPendingCardRows.delete(index);
+  replaceCcCard(row);
+}
+
+async function ccCommitRename(acct, label){
+  const previous = acct.label;
+  ccApplyLabel(acct, label || ('Command Code ' + (acct.index + 1)));
+  try {
+    const res = await fetch('/api/cc/accounts', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index: acct.index, label, keyHint: acct.keyHint })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    ccApplyLabel(acct, data.account.label);
+    toast('已重命名为「' + data.account.label + '」');
+  } catch (err) {
+    ccApplyLabel(acct, previous);
+    toast('重命名失败：' + err.message, true);
+  }
+}
+
+function ccBeginRename(index){
+  if (ccEditingIndex !== -1) return;
+  const acct = ccFindAccount(index);
+  if (!acct) return;
+  const card = document.querySelector('#ccAccountCards .acct[data-index="' + index + '"]');
+  const btn = card && card.querySelector('.nm-btn');
+  if (!btn) return;
+
+  ccEditingIndex = index;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'nm-input';
+  input.maxLength = 60;
+  input.value = acct.label;
+  input.spellcheck = false;
+  input.setAttribute('aria-label', '账户名称');
+  btn.hidden = true;
+  btn.after(input);
+  input.focus();
+  input.select();
+
+  let settled = false;
+  const finish = (commit) => {
+    if (settled) return;
+    settled = true;
+    const value = input.value;
+    input.remove();
+    btn.hidden = false;
+    ccEditingIndex = -1;
+    const label = normalizeLabel(value);
+    if (commit && label !== acct.label) ccCommitRename(acct, label);
+    ccApplyPendingCard(index);
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter'){ e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape'){ e.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+async function ccToggleAccount(index, btn){
+  if (!btn || btn.disabled) return;
+  if (ccState.partial){ toast('正在刷新，稍后再切换账户状态'); return; }
+  const acct = ccFindAccount(index);
+  if (!acct) return;
+  const enable = acct.enabled === false || acct.kind === 'disabled';
+  if (!enable && !window.confirm('停用「' + acct.label + '」后，面板将不再请求该 Key 的 Command Code 额度。确定停用？')) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = enable ? '启用中…' : '停用中…';
+  try {
+    const res = await fetch('/api/cc/accounts', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index: acct.index, keyHint: acct.keyHint, enabled: enable })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    toast((enable ? '已启用' : '已停用') + ' Command Code 账户「' + ((data.account && data.account.label) || acct.label) + '」'
+      + (enable ? '，点「刷新」查询额度' : '，之后刷新不再请求该 Key'));
+    await loadExisting();
+    await loadCcSnapshot();
+  } catch (e) {
+    toast((enable ? '启用' : '停用') + '失败：' + e.message, true);
+    if (btn.isConnected){ btn.disabled = false; btn.textContent = old; }
+  }
+}
+
+async function ccRefreshOne(index, btn){
+  if (ccState.partial){ toast('正在整轮检查，稍后再单独刷新'); return; }
+  const acct = ccFindAccount(index);
+  if (acct && (acct.enabled === false || acct.kind === 'disabled')){ toast('该账户已停用，不会请求远程接口'); return; }
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.classList.add('spinning');
+  try {
+    const res = await fetch('/api/cc/monitor/account?index=' + encodeURIComponent(index), { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok || !data.row) throw new Error(data.error || ('HTTP ' + res.status));
+    if (ccState.usage && Array.isArray(ccState.usage.accounts)){
+      const at = ccState.usage.accounts.findIndex((a) => a.index === data.row.index);
+      if (at >= 0) ccState.usage.accounts[at] = data.row;
+      const aggregate = computeCcAggregate(ccState.usage.accounts, ccState.usage.accounts.length);
+      ccState.usage.aggregate = aggregate;
+      renderCcAggCards(aggregate, ccState.usage.accounts);
+      renderHealthCards(aggregate.health, '#ccHealthCards');
+    }
+    replaceCcCard(data.row);
+    replaceCcRow(data.row);
+  } catch (e) {
+    toast('单独刷新失败：' + e.message, true);
+  } finally {
+    if (btn.isConnected){ btn.disabled = false; btn.classList.remove('spinning'); }
+  }
+}
+
+const ccCardsEl = $('#ccAccountCards');
+if (ccCardsEl){
+  ccCardsEl.addEventListener('click', (e) => {
+    const refresh = e.target.closest('.acct-refresh');
+    if (refresh){ e.preventDefault(); ccRefreshOne(Number(refresh.dataset.index), refresh); return; }
+    const accountState = e.target.closest('.acct-account-state');
+    if (accountState){ e.preventDefault(); ccToggleAccount(Number(accountState.dataset.index), accountState); return; }
+    const btn = e.target.closest('.nm-btn');
+    if (!btn) return;
+    ccBeginRename(Number(btn.dataset.index));
+  });
+}
+
+async function saveCcAccount(apiKey, label){
+  const btn = $('#saveBtn'), old = btn.textContent;
+  btn.disabled = true; btn.textContent = '保存中…'; setMsg('');
+  try {
+    const r = await fetch('/api/cc/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiKey, label }) });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    setMsg('已保存：' + d.account.label + ' · 点击「刷新」查询 Command Code 额度', 'ok');
+    $('#accKey').value = ''; $('#accLabel').value = '';
+    await loadExisting();
+    await loadCcSnapshot();
+  } catch (e) {
+    setMsg('保存失败：' + e.message, 'err');
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+}
+
+async function deleteCcAccount(acct, btn){
+  if (deleteBusy) return;
+  const label = acct.label || ('Command Code ' + (acct.index + 1));
+  if (!window.confirm('确定删除「' + label + '」（' + (acct.keyHint || '') + '）？\n\n该 Key 会从 Command Code 账户文件移除。\n\n此操作不可撤销。')) return;
+  deleteBusy = true;
+  if (btn) btn.textContent = '删除中…';
+  try {
+    const res = await fetch('/api/cc/accounts', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index: acct.index, keyHint: acct.keyHint })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    toast('已删除「' + ((data.account && data.account.label) || label) + '」');
+    await loadExisting();
+    await loadCcSnapshot();
+  } catch (err) {
+    toast('删除失败：' + err.message, true);
+  } finally {
+    deleteBusy = false;
+    if (btn && btn.isConnected) btn.textContent = '删除';
+  }
+}
+
+function setModalProvider(provider){
+  modalProvider = provider === 'cc' ? 'cc' : 'go';
+  const isCc = modalProvider === 'cc';
+  document.querySelectorAll('#provTabs .prov-tab').forEach((tab) => {
+    const on = tab.dataset.provider === modalProvider;
+    tab.classList.toggle('active', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  if ($('#modalTitle')) $('#modalTitle').textContent = isCc ? '添加 Command Code 账户' : '添加 Go 账户';
+  if ($('#modalStepDesc')) $('#modalStepDesc').textContent = isCc
+    ? '在 commandcode.ai 登录你的订阅账户，在 Studio 里生成 API Key 并复制。'
+    : '在 opencode.ai 登录你的 Go 订阅账户，生成一个 Go API Key 并复制。';
+  if ($('#loginLink')) $('#loginLink').href = isCc ? 'https://commandcode.ai/' : 'https://opencode.ai/auth';
+  if ($('#modalKeyDesc')) $('#modalKeyDesc').textContent = isCc
+    ? '密钥只保存在本机 commandcode-accounts.json，仅显示后 4 位。'
+    : '密钥只保存在本机账户文件，仅显示后 4 位。';
+  if ($('#roleField')) $('#roleField').hidden = isCc;
+  if ($('#existingNote')) $('#existingNote').innerHTML = isCc
+    ? '隔离保存：每个账户独立一条记录，密钥只写本机 <code>commandcode-accounts.json</code>，前端仅显示后 4 位。'
+    : '隔离保存：每个账户独立一条记录，密钥只写本机 <code>opencode-go-accounts.json</code>，前端仅显示后 4 位。';
+  if ($('#accKey')) $('#accKey').value = '';
+  if ($('#accKey')) $('#accKey').placeholder = isCc ? '粘贴 Command Code API Key' : '粘贴 Go API Key';
+  if ($('#accLabel')) $('#accLabel').value = '';
+  setMsg('');
+  loadExisting();
+}
+
+document.querySelectorAll('#provTabs .prov-tab').forEach((tab) => {
+  tab.addEventListener('click', () => setModalProvider(tab.dataset.provider));
 });
 
 // 退出登录（仅在服务端启用了登录时显示）

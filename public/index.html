@@ -14,7 +14,7 @@
       <div class="logo">GO</div>
       <div>
         <h1>OpenCode 用量控制台</h1>
-        <p class="sub">多 Key 远程额度与健康状态监控</p>
+        <p class="sub">OpenCode Go · Command Code 多 Key 远程额度与健康状态</p>
       </div>
     </div>
     <div class="topbar-right">
@@ -37,7 +37,7 @@
   <!-- account quota -->
   <section class="section">
     <div class="section-head">
-      <h2>远程额度</h2>
+      <h2>OpenCode 远程额度</h2>
       <div class="section-meta">
         <span class="hint hint-tip">点击账户名可重命名</span>
         <span class="hint" id="quotaMeta"></span>
@@ -53,7 +53,7 @@
 
   <section class="section">
     <div class="section-head">
-      <h2>健康状态</h2>
+      <h2>OpenCode 健康状态</h2>
       <div class="health-row">
         <div class="stat-cards" id="healthCards"></div>
         <span class="hint" id="monitorMeta"></span>
@@ -72,8 +72,47 @@
     </div>
   </section>
 
+  <section class="section" id="ccSection">
+    <div class="section-head">
+      <h2>Command Code 额度</h2>
+      <div class="section-meta">
+        <span class="hint hint-tip">点击账户名可重命名</span>
+        <span class="hint">进度条 = 剩余额度，小字 = 已用比例（与官方一致）</span>
+        <span class="hint" id="ccQuotaMeta"></span>
+      </div>
+    </div>
+    <div class="agg-cards" id="ccAggCards">
+      <div class="agg"><div class="k"><span>5 小时窗口</span></div><div class="v loading">--</div><div class="bar"><i></i></div></div>
+      <div class="agg"><div class="k"><span>本周窗口</span></div><div class="v loading">--</div><div class="bar"><i></i></div></div>
+      <div class="agg"><div class="k"><span>月度信用余额</span></div><div class="v loading">--</div><div class="bar"><i></i></div></div>
+    </div>
+    <div class="accounts" id="ccAccountCards"><div class="empty">还没有 Command Code Key。点右上角「＋ 添加 Key」并选择 Command Code 添加。</div></div>
+  </section>
+
+  <section class="section" id="ccHealthSection">
+    <div class="section-head">
+      <h2>Command Code 健康状态</h2>
+      <div class="health-row">
+        <div class="stat-cards" id="ccHealthCards"></div>
+        <span class="hint" id="ccMonitorMeta"></span>
+      </div>
+    </div>
+    <div class="table-wrap monitor-table">
+      <table class="req-table">
+        <thead>
+          <tr>
+            <th>账户 / Key</th><th>远程结果</th><th>问题说明</th><th class="num">延迟</th><th>HTTP</th>
+          </tr>
+        </thead>
+        <tbody id="ccMonitorBody"></tbody>
+      </table>
+      <div class="empty" id="ccMonitorEmpty">尚未查询，点击右上角「刷新」查看 Command Code 远程状态。</div>
+    </div>
+  </section>
+
   <footer class="foot">
     <span>手动刷新时，启用的 Key 直接请求 <code>opencode.ai/zen/go/v1/usage</code>；停用的 Key 不发请求。不读取本机会话或本机数据库</span>
+    <span>Command Code：启用的 Key 请求 <code>api.commandcode.ai/alpha/billing/credits</code> 与其订阅接口，读取 5 小时 / 周滚动窗口和月度余额</span>
     <span>异常状态：无效 Key / 订阅权限 / 远程限流 / 额度临界 / 网络故障</span>
     <span id="paths"></span>
   </footer>
@@ -87,12 +126,16 @@
       <button class="modal-x" id="modalClose" title="关闭">×</button>
     </div>
     <div class="modal-body">
+      <div class="prov-tabs" id="provTabs" role="tablist" aria-label="Key 类型">
+        <button class="prov-tab active" type="button" role="tab" aria-selected="true" data-provider="go">OpenCode Go</button>
+        <button class="prov-tab" type="button" role="tab" aria-selected="false" data-provider="cc">Command Code</button>
+      </div>
       <div class="steps">
         <div class="step">
           <div class="step-num">1</div>
           <div class="step-main">
-            <div class="step-t">登录并生成 API Key</div>
-            <div class="step-d">在 opencode.ai 登录你的 Go 订阅账户，生成一个 Go API Key 并复制。</div>
+            <div class="step-t" id="modalStepTitle">登录并生成 API Key</div>
+            <div class="step-d" id="modalStepDesc">在 opencode.ai 登录你的 Go 订阅账户，生成一个 Go API Key 并复制。</div>
             <a id="loginLink" class="btn link" href="https://opencode.ai/auth" target="_blank" rel="noopener noreferrer">打开登录 / 生成 Key ↗</a>
           </div>
         </div>
@@ -100,7 +143,7 @@
           <div class="step-num">2</div>
           <div class="step-main">
             <div class="step-t">粘贴 Key 并保存</div>
-            <div class="step-d">密钥只保存在本机账户文件，仅显示后 4 位。</div>
+            <div class="step-d" id="modalKeyDesc">密钥只保存在本机账户文件，仅显示后 4 位。</div>
             <div class="form">
               <label class="fld">
                 <span>API Key</span>
@@ -114,7 +157,7 @@
                   <span>标签（可选）</span>
                   <input id="accLabel" type="text" class="input" placeholder="如：账户1 / 工作" maxlength="60" />
                 </label>
-                <label class="fld">
+                <label class="fld" id="roleField">
                   <span>角色</span>
                   <select id="accRole" class="input">
                     <option value="primary">主账户 (primary)</option>
@@ -132,7 +175,7 @@
       <div class="existing">
         <div class="existing-head">已保存账户 <span id="existingCount" class="hint"></span></div>
         <div id="existingList" class="existing-list"></div>
-        <div class="existing-note">隔离保存：每个账户独立一条记录，密钥只写本机 <code>opencode-go-accounts.json</code>，前端仅显示后 4 位。</div>
+        <div class="existing-note" id="existingNote">隔离保存：每个账户独立一条记录，密钥只写本机 <code>opencode-go-accounts.json</code>，前端仅显示后 4 位。</div>
       </div>
     </div>
   </div>
