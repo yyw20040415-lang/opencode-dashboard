@@ -60,7 +60,7 @@ node -v    # 应显示 v22.x 或更高
 
 ```powershell
 ssh ubuntu@<服务器IP> "mkdir -p ~/opencode-dashboard-src"
-scp -r server.js newapi-guard.js package.json public deploy `
+scp -r server.js newapi-guard.js auth.js commandcode.js package.json public deploy `
     ubuntu@<服务器IP>:~/opencode-dashboard-src/
 ```
 
@@ -70,9 +70,9 @@ scp -r server.js newapi-guard.js package.json public deploy `
 git clone https://github.com/yyw20040415-lang/opencode-dashboard ~/opencode-dashboard-src
 ```
 
-> **坑：`newapi-guard.js` 目前还没进 Git。**
-> `git clone` 会缺这个文件，启动直接报 `Cannot find module './newapi-guard'`。
-> 用 git 前先在本机 `git add newapi-guard.js deploy .github .gitignore && git commit && git push`。
+> **坑：`newapi-guard.js`、`auth.js`、`commandcode.js` 必须一起入库。**
+> `git clone` 缺任何一个，启动都会报 `Cannot find module './xxx'`（`server.js` 第 6–7 行就 require 它们）。
+> 用 git 前先在本机 `git add newapi-guard.js auth.js commandcode.js deploy .github .gitignore && git commit && git push`。
 
 ---
 

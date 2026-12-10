@@ -1333,6 +1333,14 @@ $('#guardCheckNow').addEventListener('click', async () => {
 });
 
 /* ---------- Command Code 额度 ---------- */
+// 接口返回的 used / cap / monthlyCredits 是"点"，不是美元：
+// GOAT 的 70 点 = 套餐页 $100 用量（5 小时 14 点 = $20，每周 35 点 = $50），
+// 换成 $70 档模型（如 Qwen）时 70 点 = $70 用量。所以面板一律按「点」显示。
+function fmtPoints(n){
+  if (n == null || !Number.isFinite(Number(n))) return '--';
+  return (Math.round(Number(n) * 10) / 10).toFixed(1) + ' 点';
+}
+
 function fmtMoney(n){
   if (n == null || !Number.isFinite(Number(n))) return '--';
   const v = Number(n);
@@ -1396,7 +1404,7 @@ function renderCcAggCards(agg, accounts){
   const note = avgMonthLeft != null ? ('平均剩余 ' + fmtPct(avgMonthLeft)) : (withBalance + '/' + ok + ' 个账户有余额');
   const money = el('div', 'agg');
   money.innerHTML = '<div class="k"><span>月度信用余额</span><span class="note">' + note + '</span></div>'
-    + '<div class="v' + (none ? ' loading' : '') + '">' + (none ? '--' : fmtMoney(total)) + '<span class="suffix">合计剩余</span></div>'
+    + '<div class="v' + (none ? ' loading' : '') + '">' + (none ? '--' : fmtPoints(total)) + '<span class="suffix">合计剩余</span></div>'
     + '<div class="bar"><i style="width:' + barWidth + '%"></i></div>';
   wrap.appendChild(money);
 }
@@ -1412,7 +1420,7 @@ function ccWindowRow(label, win){
   const width = left == null ? 0 : Math.max(0, Math.min(100, left));
   const barCls = limited ? 'red' : remainingClass(left == null ? 100 : left);
   const tip = label + '窗口：剩余 ' + (left == null ? '--' : fmtPct(left))
-    + (used == null ? '' : '，已用 ' + fmtPct(used) + '（$' + (Number(win.used) || 0).toFixed(2) + ' / $' + (Number(win.cap) || 0).toFixed(2) + '）')
+    + (used == null ? '' : '，已用 ' + fmtPct(used) + '（' + (Number(win.used) || 0).toFixed(2) + ' / ' + (Number(win.cap) || 0) + ' 点）')
     + (win.resetAt ? '，' + fmtResetFull(win.resetAt) + ' 重置' : '');
   const sub = used == null ? '' : '<i class="win-pct">已用 ' + fmtPct(used) + '</i>';
   return '<div class="win' + (limited ? ' limited' : '') + (left != null && left <= 0 ? ' zero' : '') + '" title="' + esc(tip) + '">'
@@ -1438,15 +1446,17 @@ function ccMonthlyRow(monthly){
   const plan = monthly.planLabel || '';
   const rst = shortReset(monthly.periodEnd) || plan;
   const tip = '月度：剩余 ' + (leftPct == null ? '--' : fmtPct(leftPct))
-    + '（余额 ' + fmtMoney(remaining) + (usedPct == null ? '' : '，已用 ' + fmtPct(usedPct)) + '）'
-    + (spent != null ? ' · 本期已花 $' + Number(spent).toFixed(2) : '')
+    + '（' + fmtPoints(remaining)
+    + (usedPct == null ? '' : '，已用 ' + fmtPct(usedPct) + (spent != null ? ' · ' + fmtPoints(spent) : ''))
+    + (pool ? ' / 共 ' + fmtPoints(pool) : '') + '）'
     + (plan ? ' · 套餐 ' + plan : '')
+    + (plan === 'GOAT' && pool ? ' · GOAT 70 点 = 套餐页 $100 用量' : '')
     + (monthly.poolSource === 'summary' ? ' · 月池按接口已花+剩余推算' : monthly.poolSource === 'plan-table' ? ' · 额度按套餐名估算' : '')
     + (monthly.periodEnd ? ' · 账期至 ' + fmtResetFull(monthly.periodEnd) : '');
   return '<div class="win cc-win-money' + (remaining != null && remaining <= 0 ? ' zero' : '') + '" title="' + esc(tip) + '">'
     + '<span class="win-lab">月度</span>'
     + '<span class="wbar"><i class="' + (leftPct == null ? '' : remainingClass(leftPct)) + '" style="width:' + (leftPct == null ? 0 : leftPct) + '%"></i></span>'
-    + '<span class="win-val">' + fmtMoney(remaining) + '<i class="win-pct">已用 ' + (usedPct == null ? '--' : fmtPct(usedPct)) + '</i></span>'
+    + '<span class="win-val">' + fmtPoints(remaining) + '<i class="win-pct">已用 ' + (usedPct == null ? '--' : fmtPct(usedPct)) + '</i></span>'
     + '<span class="win-rst">' + esc(rst) + '</span>'
     + '</div>';
 }

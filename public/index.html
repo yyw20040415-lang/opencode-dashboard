@@ -77,7 +77,7 @@
       <h2>Command Code 额度</h2>
       <div class="section-meta">
         <span class="hint hint-tip">点击账户名可重命名</span>
-        <span class="hint">进度条 = 剩余额度，小字 = 已用比例（与官方一致）</span>
+        <span class="hint">进度条 = 剩余额度，小字 = 已用比例；额度单位是「点」（GOAT 70 点 = 套餐页 $100 用量）</span>
         <span class="hint" id="ccQuotaMeta"></span>
       </div>
     </div>
@@ -112,7 +112,7 @@
 
   <footer class="foot">
     <span>手动刷新时，启用的 Key 直接请求 <code>opencode.ai/zen/go/v1/usage</code>；停用的 Key 不发请求。不读取本机会话或本机数据库</span>
-    <span>Command Code：启用的 Key 请求 <code>api.commandcode.ai/alpha/billing/credits</code> 与其订阅接口，读取 5 小时 / 周滚动窗口和月度余额</span>
+    <span>Command Code：启用的 Key 请求 <code>api.commandcode.ai/alpha/billing/credits</code> 与其订阅接口，读取 5 小时 / 周滚动窗口和月度余额；额度按「点」计，GOAT 70 点对应套餐页 $100 用量（Qwen 等 $70 档模型则是 70 点 = $70）</span>
     <span>异常状态：无效 Key / 订阅权限 / 远程限流 / 额度临界 / 网络故障</span>
     <span id="paths"></span>
   </footer>

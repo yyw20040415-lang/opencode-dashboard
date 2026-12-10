@@ -156,7 +156,7 @@ SSH 端口不是 22 就在 workflow 的 ssh 命令里加 `-p <端口>`。
 ```
 
 之后正常 `git push` 即可。workflow 带 `paths` 过滤：只改文档不触发；
-改 `server.js` / `newapi-guard.js` / `public/**` / `deploy/**` 才触发。
+改 `server.js` / `newapi-guard.js` / `auth.js` / `commandcode.js` / `public/**` / `deploy/**` 才触发。
 空提交（`git commit --allow-empty`）**不会**触发。
 
 服务器上核对：

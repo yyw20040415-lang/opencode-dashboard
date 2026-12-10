@@ -93,13 +93,15 @@ sudo loginctl enable-linger $(id -un)  # 仅此一步需要 root：开机自启
 `%USERPROFILE%\.config\opencode\commandcode-accounts.json`，与 OpenCode 的账户池互不影响；页面只显示后 4 位。
 
 - 卡片：5 小时窗口、周窗口各一根「剩余比例」进度条（`windowLimits.fiveHour` / `.weekly` 的 `used` / `cap`），大数字是剩余百分比，
-  下面小字是已用比例（与官方页面同口径：官方显示 63%，小字就是 63%）；悬浮提示里另有"已用 $x / 上限 $y"。
-- 月度一行以美元显示信用余额（`monthlyCredits + purchasedCredits + freeCredits`），下方小字为已用比例；进度条按剩余比例填充。
+  下面小字是已用比例（与官方页面同口径：官方显示 63%，小字就是 63%）；悬浮提示里另有"已用 x / y 点"。
+- 月度一行以「点」显示信用余额（`monthlyCredits + purchasedCredits + freeCredits`），下方小字为已用比例；进度条按剩余比例填充。
+- **单位换算**：接口的 `used` / `cap` / `monthlyCredits` 是"点"，不是美元。GOAT 的 5 小时 14 点 / 每周 35 点 / 每月 70 点，
+  正好对应套餐页的 $20 / $50 / $100 用量（1 点 ≈ $1.43）；换到 $70 档模型（Qwen 3.8 27B、Tencent Hy3）时 70 点 = $70。
+  所以面板只显示"点"，不和套餐页的美元混用；官方用量页的 18% 也是按 12.9 点 / 70 点算出来的。
 - 月度额度池不写死：用 `GET /alpha/usage/summary` 的「本期已花」加上 `credits.monthlyCredits`「剩余」反推
-  （例如已花 $12.70 + 剩余 $57.28 ≈ $70，官方页面显示已用 18%）。所以同一账号换到不同模型、额度池从 $70 变成 $100 时也能自动算对。
-  只有 summary 拿不到时才退回套餐表（Go $10 / GOAT $70 / Pro $30 / Max $150 …）并标注"按套餐名估算"。
-- 套餐与账期来自 `/alpha/billing/subscriptions`。GOAT 首页写"包含最高 $100 额度"，但实际是按模型分配：
-  Ling 3.1 Flash / DeepSeek V4.1 Flash / GLM-5.3 Flash 等是 $100，Tencent Hy3、Qwen 3.8 27B 等是 $70，因此不能用一个固定数字当分母。
+  （例如已花 12.9 点 + 剩余 57.0 点 ≈ 70 点）。只有 summary 拿不到时才退回套餐表并标注"按套餐名估算"。
+- 套餐与账期来自 `/alpha/billing/subscriptions`。GOAT 套餐页的"$100 适用于 DeepSeek V4.1 Flash"是**用量价值**，
+  和接口的"点"不是同一单位，不要直接拿数字对比。
 - 团队账号如果订阅接口没返回 `planId`，会自动用 `/alpha/whoami` 取 `orgId` 再查一次订阅。
 - 与 OpenCode 区块一致：只有点顶部「刷新」或单卡 ↻ 才请求远程；整轮刷新用 SSE 逐个返回结果，停用的 Key 不发请求。
 - 健康状态：某个窗口 `exceeded` → 窗口限流（`windowLimits.limited` 在额度正常时也是 `true`，不能作为"已被拦截"的依据）；月度余额为 0 →

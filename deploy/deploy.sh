@@ -3,7 +3,7 @@
 #
 # 两种调用方式：
 #   1) GitHub Actions（推荐）：CI 把发布包传到服务器临时目录，再运行包内的本脚本
-#        tar -czf - server.js newapi-guard.js package.json public README.md deploy deploy.env | \
+#        tar -czf - server.js newapi-guard.js auth.js commandcode.js package.json public README.md deploy deploy.env | \
 #          ssh user@host 'INBOX=$(mktemp -d); tar -xzf - -C "$INBOX" && bash "$INBOX/deploy/deploy.sh" "$INBOX"'
 #   2) 手工：在仓库根目录
 #        bash deploy/deploy.sh --local .
@@ -28,8 +28,8 @@ UNIT_DIR="$HOME/.config/systemd/user"
 UNIT_PATH="$UNIT_DIR/$SERVICE.service"
 CONF_DIR="$HOME/.config/opencode"
 DASHBOARD_ENV="$CONF_DIR/dashboard.env"
-PAYLOAD=(server.js newapi-guard.js auth.js package.json README.md public)
-REQUIRED=(server.js newapi-guard.js auth.js package.json public/index.html public/app.js public/login.html public/styles.css deploy/opencode-dashboard.user.service)
+PAYLOAD=(server.js newapi-guard.js auth.js commandcode.js package.json README.md public)
+REQUIRED=(server.js newapi-guard.js auth.js commandcode.js package.json public/index.html public/app.js public/login.html public/styles.css deploy/opencode-dashboard.user.service)
 AUTH_VARS=(DASHBOARD_USER DASHBOARD_PASSWORD_HASH DASHBOARD_SESSION_HOURS DASHBOARD_SESSION_SECRET)
 
 log()  { printf '\033[1;32m[deploy]\033[0m %s\n' "$*"; }
